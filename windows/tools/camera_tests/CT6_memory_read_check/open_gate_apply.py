@@ -15,6 +15,7 @@ It also asks whether to switch the camera's movie noise reduction off (temporal 
 All the steps go to the camera in ONE USB connection (one_session.py): no unplugging between steps.
 
     --ntsc / --pal   answer that question on the command line
+    --firmware VERSION   the firmware version the camera shows (must be 6.02), so the script does not ask for it
     --nr-off / --nr-on   temporal + spatial noise reduction off, or kept, without the question
     --nrv-off / --nrs-off   temporal 3DNR off alone / spatial CamNrs off alone
     --lim28-off      high-ISO post-spatial limiter LIM28 off (combines with --nr-off or --nrs-off via nrslim28off_v1)
@@ -129,7 +130,7 @@ BIG6 = (37, "big6_v1", "9a9fb4da235bb91a25652af56f7606af22dc623dc12a78559e5bce7a
         "Sony's HOME function on the movie custom keys: a key set to HOME opens the Big 6 Home Screen (big6_v1)")
 BIG6_PB = (38, "big6_v1", "7d08857346d214de656b9bb4389ddf09bb158e43121bcb46dac41648ef4491c8", "level3638",
            "put back Sony's custom-key table: HOME leaves the movie custom-key lists (big6_v1)")
-BIG6_NOTES = ["MENU > Setup > Custom Key (movie): set a key other than C3 to HOME (the C3 de-squeeze cycle keeps C3).",
+BIG6_NOTES = ["MENU > Setup > Operation Customize > Movie Custom Key/Dial Set. > [a key other than C3] > Setup > Operation Customize > HOME (C3 keeps the de-squeeze cycle).",
               "In movie, that key opens Sony's Big 6 Home Screen: frame rate, shutter, ISO, white balance, iris and the picture look.",
               "The same key, or the dial on stills, leaves it. Sony shows a caution where it is not allowed (stills, Direct Rec).",
               "Three bytes of the camera's custom-key table in main-processor memory; independent of every other step.",
@@ -441,6 +442,27 @@ def ask_nr():
     raise SystemExit("Neither OFF, ALL nor Enter. Nothing was sent.")
 
 
+def firmware_shown(argv):
+    """The firmware version the camera shows: from --firmware VERSION (or --firmware=VERSION) if given, else asked.
+    Either way it must be FIRMWARE, or nothing is sent."""
+    shown = None
+    for i, a in enumerate(argv):
+        if a == "--firmware":
+            if i + 1 >= len(argv):
+                raise SystemExit("--firmware needs the version the camera shows, e.g. --firmware %s. Nothing was sent." % FIRMWARE)
+            shown = argv[i + 1]
+        elif a.startswith("--firmware="):
+            shown = a.split("=", 1)[1]
+    if shown is None:
+        shown = input("Type the firmware version the camera shows (Menu > Setup > Version): ")
+    else:
+        say("Firmware version the camera shows (--firmware): %s" % shown.strip())
+    shown = shown.strip()
+    if shown != FIRMWARE:
+        raise SystemExit("This is only for firmware %s. Nothing was sent." % FIRMWARE)
+    return shown
+
+
 def ask_ddx():
     say()
     say("Open-gate dead/hot-pixel fix (ddxbase_a7iv_v1, Issue #18): 2 RAM-only steps redirecting open-gate defect")
@@ -678,9 +700,7 @@ def ddx_fix_standalone(putback, argv):
         say("  - Apply order: writes the 39 dead-code cave words FIRST (unreachable), then the single commit word at 0x7d9ea4.")
     say()
     check_libraries(steps)
-    shown = input("Type the firmware version the camera shows (Menu > Setup > Version): ").strip()
-    if shown != FIRMWARE:
-        raise SystemExit("This is only for firmware %s. Nothing was sent." % FIRMWARE)
+    shown = firmware_shown(sys.argv[1:])
     if input("Type YES to write these temporary settings to the camera: ").strip() != "YES":
         raise SystemExit("Not confirmed. Nothing was sent.")
     clear = last_result_sha()
@@ -731,9 +751,7 @@ def big6_standalone(putback, argv):
         say("  - Before putting back, set the key back to another function: a key left on HOME does nothing afterwards.")
     say()
     check_libraries(steps)
-    shown = input("Type the firmware version the camera shows (Menu > Setup > Version): ").strip()
-    if shown != FIRMWARE:
-        raise SystemExit("This is only for firmware %s. Nothing was sent." % FIRMWARE)
+    shown = firmware_shown(sys.argv[1:])
     if input("Type YES to write these temporary settings to the camera: ").strip() != "YES":
         raise SystemExit("Not confirmed. Nothing was sent.")
     one_session_apply(steps, shown, "ALL", last_result_sha())
@@ -774,9 +792,7 @@ def nr_standalone(putback, argv):
         say("  - Putback uses level-17 helpers to restore stock 0x00 bytes on the selected switches.")
     say()
     check_libraries(steps)
-    shown = input("Type the firmware version the camera shows (Menu > Setup > Version): ").strip()
-    if shown != FIRMWARE:
-        raise SystemExit("This is only for firmware %s. Nothing was sent." % FIRMWARE)
+    shown = firmware_shown(sys.argv[1:])
     if input("Type YES to write these temporary settings to the camera: ").strip() != "YES":
         raise SystemExit("Not confirmed. Nothing was sent.")
     clear = last_result_sha()
@@ -829,9 +845,7 @@ def ibisroll_standalone(putback, argv):
         say("  - " + line)
     say()
     check_libraries(steps)
-    shown = input("Type the firmware version the camera shows (Menu > Setup > Version): ").strip()
-    if shown != FIRMWARE:
-        raise SystemExit("This is only for firmware %s. Nothing was sent." % FIRMWARE)
+    shown = firmware_shown(sys.argv[1:])
     if input("Type YES to write these temporary settings to the camera: ").strip() != "YES":
         raise SystemExit("Not confirmed. Nothing was sent.")
     clear = last_result_sha()
@@ -929,11 +943,13 @@ def main():
     ap.add_argument("--big6-only", action="store_true", help="apply only the Big 6 step (standalone or on top of open gate)")
     ap.add_argument("--big6-putback", action="store_true", help="put back the Big 6 step")
     ap.add_argument("--ddx-fix-putback", action="store_true", help="put back the open-gate dead/hot-pixel fix (commit word first, then zero cave)")
-    ap.add_argument("--big6", action="store_true", help="one more step at the end: Sony's HOME function on the movie custom keys (MENU > Setup > "
-                                                        "Custom Key, movie), which opens the FX2's Big 6 Home Screen (big6_v1; ran on an A7 IV: works)")
+    ap.add_argument("--big6", action="store_true", help="one more step at the end: Sony's HOME function on the movie custom keys (MENU > Setup > Operation Customize > "
+                                                        "Movie Custom Key/Dial Set. > [key] > Setup > Operation Customize > HOME), which opens the FX2's Big 6 Home Screen (big6_v1; ran on an A7 IV: works)")
     ap.add_argument("--ibis-roll-lock", action="store_true", help="append 4-axis Anamorphic IBIS Roll Lock (ibisroll_a7iv_v1, level 16; OFFLINE-EMULATED ONLY)")
     ap.add_argument("--replug", action="store_true", help="the old way: each step in its own USB session, with an unplug and replug of the "
                                                           "cable in between. Without it every step goes in ONE USB session (since 2026-11-29)")
+    ap.add_argument("--firmware", metavar="VERSION", help="the firmware version the camera shows (Menu > Setup > Version), "
+                                                         "so the script does not ask; it must be %s or nothing is sent" % FIRMWARE)
     ap.add_argument("--ntsc", action="store_true", help="the camera's NTSC/PAL Selector is on NTSC (24p); without --ntsc or --pal the script asks")
     ap.add_argument("--pal", action="store_true", help="the camera's NTSC/PAL Selector is on PAL (25p, XAVC S 4K): step 2 is the design for drive mode 0x880 (F965)")
     ap.add_argument("--dry-run", action="store_true", help="show what each step would send, on a simulated camera; nothing is sent")
@@ -1136,9 +1152,7 @@ def main():
         say("    If the picture looks stretched or the camera restarts, say so.")
     say()
     check_libraries(steps)
-    shown = input("Type the firmware version the camera shows (Menu > Setup > Version): ").strip()
-    if shown != FIRMWARE:
-        raise SystemExit("This is only for firmware %s. Nothing was sent." % FIRMWARE)
+    shown = firmware_shown(sys.argv[1:])
     if input("Type YES to write these temporary settings to the camera: ").strip() != "YES":
         raise SystemExit("Not confirmed. Nothing was sent.")
 
@@ -1197,7 +1211,7 @@ def main():
         say("     MENU > Display Option > De-Squeeze Display (movie or stills): 3:2, 2:1, 2.25:1, 2.39:1, 2.55:1 (1.7x), and 1.33V / 1.5V /")
         say("     1.6V / 1.7V for an anamorphic lens turned 90 degrees (bars left and right). One setting for both: a choice sets the movie")
         say("     and the stills preview. In movie C3 cycles 3:2 / 2:1 / 2.25:1 / 2.4:1 (the movie preview only; not from 2.55:1 or a V")
-        say("     choice: pick another choice first). To put it on a key: MENU > Setup > Custom Key (movie or stills), a key other than")
+        say("     choice: pick another choice first). To put it on a key: MENU > Setup (briefcase) > Operation Customize > Custom Key (movie or stills), a key other than")
         say("     C3, page Display Option. A custom key stays assigned after a cold boot but then does nothing.")
     elif CYCLE in steps or CYCLE_V5 in steps:
         say("     Press C3 to step the rear screen 3:2 -> 2:1 -> 2.4:1 -> 3:2 (say what")
