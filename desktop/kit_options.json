@@ -83,7 +83,7 @@
    "args": [
     "--big6-only"
    ],
-   "text": "Standalone RAM-only step (big6_v1): Sony's HOME function on the movie custom keys. Then MENU > Setup > Custom Key (movie), a key other than C3 > HOME: in movie that key opens Sony's Big 6 Home Screen, the FX2's (frame rate, shutter, ISO, white balance, iris, picture look); the same key, or the dial on stills, leaves it. Works alone or on top of an open-gate state. Ran on an A7 IV: works."
+   "text": "Standalone RAM-only step (big6_v1): Sony's HOME function on the movie custom keys. Then MENU > Setup > Operation Customize > Movie Custom Key/Dial Set. > [a key other than C3] > Setup > Operation Customize > HOME: in movie that key opens Sony's Big 6 Home Screen, the FX2's (frame rate, shutter, ISO, white balance, iris, picture look); the same key, or the dial on stills, leaves it. Works alone or on top of an open-gate state. Ran on an A7 IV: works."
   },
   {
    "name": "Put back Big 6",
@@ -267,7 +267,7 @@
     "--big6"
    ],
    "default": false,
-   "text": "One more step at the end: Sony's HOME function on the movie custom keys (MENU > Setup > Custom Key, movie, a key other than C3 > HOME). In movie that key opens Sony's Big 6 Home Screen, the FX2's (frame rate, shutter, ISO, white balance, iris, picture look); the same key, or the dial on stills, leaves it. Three bytes of the custom-key table; works with every state. Ran on an A7 IV: works."
+   "text": "One more step at the end: Sony's HOME function on the movie custom keys (MENU > Setup > Operation Customize > Movie Custom Key/Dial Set. > [a key other than C3] > Setup > Operation Customize > HOME). In movie that key opens Sony's Big 6 Home Screen, the FX2's (frame rate, shutter, ISO, white balance, iris, picture look); the same key, or the dial on stills, leaves it. Three bytes of the custom-key table; works with every state. Ran on an A7 IV: works."
   },
   {
    "name": "Open-gate dead/hot-pixel fix (untested on A7 IV)",

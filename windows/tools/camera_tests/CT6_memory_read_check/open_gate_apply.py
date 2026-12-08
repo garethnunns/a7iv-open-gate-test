@@ -130,7 +130,7 @@ BIG6 = (37, "big6_v1", "9a9fb4da235bb91a25652af56f7606af22dc623dc12a78559e5bce7a
         "Sony's HOME function on the movie custom keys: a key set to HOME opens the Big 6 Home Screen (big6_v1)")
 BIG6_PB = (38, "big6_v1", "7d08857346d214de656b9bb4389ddf09bb158e43121bcb46dac41648ef4491c8", "level3638",
            "put back Sony's custom-key table: HOME leaves the movie custom-key lists (big6_v1)")
-BIG6_NOTES = ["MENU > Setup > Custom Key (movie): set a key other than C3 to HOME (the C3 de-squeeze cycle keeps C3).",
+BIG6_NOTES = ["MENU > Setup > Operation Customize > Movie Custom Key/Dial Set. > [a key other than C3] > Setup > Operation Customize > HOME (C3 keeps the de-squeeze cycle).",
               "In movie, that key opens Sony's Big 6 Home Screen: frame rate, shutter, ISO, white balance, iris and the picture look.",
               "The same key, or the dial on stills, leaves it. Sony shows a caution where it is not allowed (stills, Direct Rec).",
               "Three bytes of the camera's custom-key table in main-processor memory; independent of every other step.",
@@ -943,8 +943,8 @@ def main():
     ap.add_argument("--big6-only", action="store_true", help="apply only the Big 6 step (standalone or on top of open gate)")
     ap.add_argument("--big6-putback", action="store_true", help="put back the Big 6 step")
     ap.add_argument("--ddx-fix-putback", action="store_true", help="put back the open-gate dead/hot-pixel fix (commit word first, then zero cave)")
-    ap.add_argument("--big6", action="store_true", help="one more step at the end: Sony's HOME function on the movie custom keys (MENU > Setup > "
-                                                        "Custom Key, movie), which opens the FX2's Big 6 Home Screen (big6_v1; ran on an A7 IV: works)")
+    ap.add_argument("--big6", action="store_true", help="one more step at the end: Sony's HOME function on the movie custom keys (MENU > Setup > Operation Customize > "
+                                                        "Movie Custom Key/Dial Set. > [key] > Setup > Operation Customize > HOME), which opens the FX2's Big 6 Home Screen (big6_v1; ran on an A7 IV: works)")
     ap.add_argument("--ibis-roll-lock", action="store_true", help="append 4-axis Anamorphic IBIS Roll Lock (ibisroll_a7iv_v1, level 16; OFFLINE-EMULATED ONLY)")
     ap.add_argument("--replug", action="store_true", help="the old way: each step in its own USB session, with an unplug and replug of the "
                                                           "cable in between. Without it every step goes in ONE USB session (since 2026-11-29)")
@@ -1211,7 +1211,7 @@ def main():
         say("     MENU > Display Option > De-Squeeze Display (movie or stills): 3:2, 2:1, 2.25:1, 2.39:1, 2.55:1 (1.7x), and 1.33V / 1.5V /")
         say("     1.6V / 1.7V for an anamorphic lens turned 90 degrees (bars left and right). One setting for both: a choice sets the movie")
         say("     and the stills preview. In movie C3 cycles 3:2 / 2:1 / 2.25:1 / 2.4:1 (the movie preview only; not from 2.55:1 or a V")
-        say("     choice: pick another choice first). To put it on a key: MENU > Setup > Custom Key (movie or stills), a key other than")
+        say("     choice: pick another choice first). To put it on a key: MENU > Setup (briefcase) > Operation Customize > Custom Key (movie or stills), a key other than")
         say("     C3, page Display Option. A custom key stays assigned after a cold boot but then does nothing.")
     elif CYCLE in steps or CYCLE_V5 in steps:
         say("     Press C3 to step the rear screen 3:2 -> 2:1 -> 2.4:1 -> 3:2 (say what")
