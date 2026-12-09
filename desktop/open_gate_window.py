@@ -316,6 +316,7 @@ class App:
         root.geometry("1180x780")
         self.c = colours(root)
         self.build()
+        self.measure_left()
         self.restore()
         self.refresh()
         root.after(60, self.poll)
@@ -341,10 +342,11 @@ class App:
         inner = ttk.Frame(canvas)
         inner.bind("<Configure>", lambda e: canvas.configure(scrollregion=canvas.bbox("all")))
         inner_id = canvas.create_window((0, 0), window=inner, anchor="nw")
-        canvas.bind("<Configure>", lambda e: canvas.itemconfigure(inner_id, width=e.width))   # the pane's content is as wide as the pane
+        canvas.bind("<Configure>", lambda e: self.left_resized(e.width))
         canvas.configure(yscrollcommand=bar.set)
+        bar.pack(side="right", fill="y")                                  # first, so a narrow pane never squeezes it out
         canvas.pack(side="left", fill="both", expand=True)
-        bar.pack(side="right", fill="y")
+        self.body, self.inner_id, self.left_min = body, inner_id, 0
         canvas.configure(yscrollincrement=1)                              # one unit is one pixel: smooth trackpad scrolling
         self.left_canvas = canvas
         for event in ("<MouseWheel>", "<TouchpadScroll>", "<Button-4>", "<Button-5>"):
@@ -513,6 +515,32 @@ class App:
                 out.append("%s: %s" % (ch["name"], opt["name"]))
         out += [b["name"] for b in self.o.get("boxes", []) if boxes.get(b["name"]) and is_experimental(b)]
         return out
+
+    def measure_left(self):
+        """After the build: which texts wrap (and how far in they start), and the narrowest the left pane may get (its widest row)."""
+        self.wrapped = []
+
+        def walk(w):
+            for ch in w.winfo_children():
+                if isinstance(ch, ttk.Label) and int(str(ch.cget("wraplength")) or 0) > 0:
+                    self.wrapped.append((ch, 450 - int(str(ch.cget("wraplength")))))
+                walk(ch)
+        walk(self.left_canvas)
+        self.root.update_idletasks()
+        rows = [row for _p, row in self.action_rows.values()] + list(getattr(self, "box_rows", {}).values())
+        self.left_min = max([r.winfo_reqwidth() + 22 for r in rows] + [300])
+
+    def left_resized(self, width):
+        """The left pane's width changed: its content takes that width, the texts wrap to it, and it never gets narrower than its
+        widest row (the divider is moved back)."""
+        if width < self.left_min:
+            try:
+                self.body.sashpos(0, self.left_min + 20)
+            except tk.TclError:
+                pass
+        self.left_canvas.itemconfigure(self.inner_id, width=width)
+        for lab, indent in getattr(self, "wrapped", []):
+            lab.configure(wraplength=max(200, width - 20 - indent))
 
     def subheading(self, parent, text):
         ttk.Label(parent, text=text, font=("TkDefaultFont", 11, "bold")).pack(anchor="w", pady=(6, 0))
