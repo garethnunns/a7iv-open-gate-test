@@ -31,6 +31,14 @@ import tkinter as tk                                                      # noqa
 from tkinter import messagebox, simpledialog, ttk                         # noqa: E402
 from tkinter.scrolledtext import ScrolledText                             # noqa: E402
 
+try:                                                                      # macOS: the login Keychain, for the opt-in "remember password"
+    if sys.platform != "darwin":
+        raise ImportError
+    from keyring.backends import macOS as _keychain_backend               # noqa: E402
+    KEYCHAIN = _keychain_backend.Keyring()
+except Exception:                                                         # not macOS, keyring missing, or no usable Keychain
+    KEYCHAIN = None
+
 MARK = "\x1e"
 LOG_LINES = 6000                                                          # the log box keeps the newest lines (the sessions keep everything)
 SYSTEM = "windows" if os.name == "nt" else "macos" if sys.platform == "darwin" else "linux"
@@ -161,6 +169,44 @@ def picks_from_settings(o, s):
     return action, choices, boxes, extra, firmware
 
 
+def keychain_service(o):
+    return "Open Gate %s" % (o.get("kit") or o.get("title") or "kit")
+
+
+def keychain_account():
+    import getpass
+    return getpass.getuser()
+
+
+def keychain_get(o):
+    """The password saved in the login Keychain, or None (none saved, or the Keychain refused)."""
+    if KEYCHAIN is None:
+        return None
+    try:
+        return KEYCHAIN.get_password(keychain_service(o), keychain_account()) or None
+    except Exception:
+        return None
+
+
+def keychain_set(o, password):
+    if KEYCHAIN is None:
+        return False
+    try:
+        KEYCHAIN.set_password(keychain_service(o), keychain_account(), password)
+        return True
+    except Exception:
+        return False
+
+
+def keychain_delete(o):
+    if KEYCHAIN is None:
+        return
+    try:
+        KEYCHAIN.delete_password(keychain_service(o), keychain_account())
+    except Exception:                                                     # none saved: nothing to delete
+        pass
+
+
 def about_lines(o):
     """The About text; kit_options.json may lack the kit keys (an older options file): then the title stands in."""
     kit = o.get("kit_name") or o.get("title", "Open gate kit")
@@ -183,6 +229,9 @@ class App:
         self.settings_file = settings_path(o)
         self.saved = None
         self.save_failed = False
+        self.password = None                                              # accepted by sudo in this window: kept in memory only
+        self.run_password = None                                          # the one handed to sudo for the run going on
+        self.run_badpw = False
         root.title(o.get("title", "Open gate"))
         root.geometry("1180x780")
         self.build()
@@ -271,10 +320,23 @@ class App:
             self.heading(inner, "Before a live run")
             for line in o["before"]:
                 ttk.Label(inner, text="• " + line, wraplength=460).pack(anchor="w")
+        self.keychain = tk.BooleanVar(value=False)
         if SYSTEM != "windows":
-            ttk.Label(inner, text="Apply asks for your %s password: taking the camera over from the system's own USB driver needs admin "
-                                  "rights. Only the apply process gets them." % ("Mac" if SYSTEM == "macos" else "account"),
+            ttk.Label(inner, text="Apply asks for your %s password once while this window is open%s: taking the camera over from the "
+                                  "system's own USB driver needs admin rights. Only the apply process gets them."
+                                  % ("Mac" if SYSTEM == "macos" else "account", " (or never, with the box below)" if SYSTEM == "macos" else ""),
                       foreground="#555", wraplength=460).pack(anchor="w", pady=(8, 0))
+        if SYSTEM == "macos":
+            b = ttk.Checkbutton(inner, text="Remember my password in the login Keychain", variable=self.keychain, command=self.keychain_toggled)
+            b.pack(anchor="w", pady=(2, 0))
+            if KEYCHAIN is None:
+                b.state(["disabled"])
+                ttk.Label(inner, text="Not available: the keyring package is missing (run setup.command again).",
+                          foreground="#555", wraplength=460).pack(anchor="w", padx=(22, 0))
+            else:
+                self.widgets.append(b)
+                ttk.Label(inner, text="Saved after sudo accepts it, removed when sudo refuses it or you untick this.",
+                          foreground="#555", wraplength=460).pack(anchor="w", padx=(22, 0))
 
         buttons = ttk.Frame(right)
         buttons.pack(fill="x")
@@ -304,7 +366,9 @@ class App:
 
     def restore(self):
         """The picks saved last time, set in the window before its first refresh (which saves them again)."""
-        action, choices, boxes, extra, firmware = picks_from_settings(self.o, read_settings(self.settings_file))
+        s = read_settings(self.settings_file)
+        action, choices, boxes, extra, firmware = picks_from_settings(self.o, s)
+        self.keychain.set(KEYCHAIN is not None and s.get("keychain") is True)
         self.action.set(action)
         for name, i in choices.items():
             self.choice_vars[name].set(i)
@@ -316,6 +380,7 @@ class App:
     def save(self):
         """Your picks, written when they change. Never the password. A failure is reported once and the window goes on."""
         s = settings_from_picks(self.o, *self.picks())
+        s["keychain"] = bool(self.keychain.get())
         if s == self.saved:
             return
         try:
@@ -325,6 +390,21 @@ class App:
             if not self.save_failed:
                 self.save_failed = True
                 self.say("(could not save your settings to %s: %s)" % (self.settings_file, exc))
+
+    def keychain_toggled(self):
+        """Ticked: the password this window already holds goes into the Keychain. Unticked: the Keychain copy is deleted."""
+        if self.keychain.get():
+            if self.password is not None and keychain_set(self.o, self.password):
+                self.say("(password saved in the login Keychain)")
+        else:
+            keychain_delete(self.o)
+            self.say("(password removed from the login Keychain)")
+        self.refresh()
+
+    def forget_password(self):
+        self.password = None
+        if KEYCHAIN is not None:
+            keychain_delete(self.o)
 
     def refresh(self):
         self.save()
@@ -371,11 +451,19 @@ class App:
                     self.answer(rest[0])
                 elif kind == "done":
                     self.say("(finished, exit code %s)" % rest[0])
+                    if self.run_password is not None and not self.run_badpw:  # sudo took it: keep it for the next apply
+                        self.password = self.run_password
+                        if self.keychain.get() and keychain_get(self.o) != self.password and keychain_set(self.o, self.password):
+                            self.say("(password saved in the login Keychain)")
+                    self.run_password = None
                     self.child = None
                     self.busy = False
                     self.refresh()
                 elif kind == "badpw":
-                    self.say("!! sudo did not accept the password. Nothing was sent. Apply again to retry.")
+                    self.run_badpw = True
+                    self.forget_password()
+                    self.say("!! sudo did not accept the password. Nothing was sent. Apply again to type it again%s."
+                             % (" (the Keychain copy was removed)" if self.keychain.get() else ""))
         except queue.Empty:
             pass
         if batch:
@@ -407,14 +495,20 @@ class App:
             if not shutil.which("sudo"):
                 self.say("!! sudo is not installed: run this window as root instead. Nothing was sent.")
                 return
-            password = simpledialog.askstring("Admin rights", "Your %s password (for sudo: taking the camera over from the system's USB driver):"
-                                              % ("Mac" if SYSTEM == "macos" else "account"), show="*", parent=self.root)
+            password, source = self.password, "kept from the last run"
+            if password is None and self.keychain.get():
+                password, source = keychain_get(self.o), "from the login Keychain"
+            if password is None:
+                password, source = simpledialog.askstring(
+                    "Admin rights", "Your %s password (for sudo: taking the camera over from the system's USB driver):"
+                    % ("Mac" if SYSTEM == "macos" else "account"), show="*", parent=self.root), "typed"
             if password is None:
                 self.say("Cancelled. Nothing was sent.")
                 return
             cmd = root_command(self.desk, self.o, cmd)
+        self.run_password, self.run_badpw = password, False
         self.say("")
-        self.say("$ %s %s%s" % (Path(self.o["apply"]).name, " ".join(args), "   (through sudo)" if password is not None else ""))
+        self.say("$ %s %s%s" % (Path(self.o["apply"]).name, " ".join(args), "   (through sudo, password %s)" % source if password is not None else ""))
         self.start(cmd, password)
 
     def start(self, cmd, password=None):
