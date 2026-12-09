@@ -27,6 +27,19 @@ class FirmwareTests(unittest.TestCase):
     def test_firmware_is_passed_last(self):
         self.assertEqual(w.args_for(OPTIONS, 0, {}, {}, [], " 6.02 ")[-2:], ["--firmware", "6.02"])
 
+    def test_yes_adds_y_last(self):
+        self.assertEqual(w.args_for(OPTIONS, 0, {}, {}, [], "6.02", yes=True)[-3:], ["--firmware", "6.02", "-y"])
+        self.assertNotIn("-y", w.args_for(OPTIONS, 0, {}, {}, [], "6.02"))
+
+    def test_groups_and_experimental_marks(self):
+        groups = {a["name"]: w.action_group(a) for a in OPTIONS["actions"]}
+        self.assertEqual(groups["4K open gate (3840 x 2560)"], "open")
+        self.assertEqual(groups["Big 6 Home Screen only"], "single")
+        self.assertEqual(groups["Put back Big 6"], "putback")
+        self.assertFalse(w.is_experimental(OPTIONS["actions"][0]))                    # 4K: ran on the camera
+        self.assertTrue(w.is_experimental({"name": "x", "text": "NOT YET RUN ON AN A7 IV"}))
+        self.assertTrue(w.is_experimental({"name": "y (untested on A7 IV)"}))
+
     def test_firmware_must_be_digits_and_dots(self):
         for bad in ("6.02 x", "--pal", "6..02", "v6.02", "6.02;"):
             with self.assertRaises(ValueError):

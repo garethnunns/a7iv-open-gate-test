@@ -20,14 +20,19 @@ The window needs tkinter in that Python:
 
 - **Apply to camera** asks you to confirm, then runs the apply. The script's own questions come up as dialogs:
   - the firmware version, unless you typed it in the window;
-  - YES;
+  - YES, unless you ticked "Skip typing YES (-y)": then the Apply popup is the only confirmation;
   - NTSC or PAL, where you left that on "ask".
   An empty answer makes the script stop with nothing sent.
 - **Self-test** and **Dry run** run the script's own offline checks on its simulated camera. Nothing is sent to any device.
 - **Stop waiting** is Ctrl+C for the script. Use it while it waits for the camera, when nothing has been sent yet. During a step, let
   it finish.
 - **Sessions folder** opens the folder where the apply saves its sessions.
-- **Firmware version** (under Camera): type the version the camera shows (Menu > Setup > Version) and the window passes it as
+- **The left pane**: open-gate states and single mods are grouped. The put-backs are folded away under "Show put-backs", because a
+  cold boot removes every mod anyway. The recording settings are drop-downs. An add-on's description shows when you hover over it or
+  tick it. **EXPERIMENTAL** marks every mod whose own description says it has not run on this camera yet, and the Apply popup lists
+  the experimental ones you picked.
+- Hover over a button for what it does.
+- **Firmware version** (under Camera and confirmation): type the version the camera shows (Menu > Setup > Version) and the window passes it as
   `--firmware`, so the script does not ask. Leave it empty to be asked at each run. Either way the script refuses any version other
   than the one the kit is for.
 

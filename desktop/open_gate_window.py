@@ -29,7 +29,6 @@ if FROZEN and len(sys.argv) > 1 and sys.argv[1] == "--child":          # the pac
 
 import tkinter as tk                                                      # noqa: E402
 from tkinter import messagebox, simpledialog, ttk                         # noqa: E402
-from tkinter.scrolledtext import ScrolledText                             # noqa: E402
 
 try:                                                                      # macOS: the login Keychain, for the opt-in "remember password"
     if sys.platform != "darwin":
@@ -68,9 +67,10 @@ def load_options(desk):
     return o
 
 
-def args_for(o, action, choices, boxes, extra, firmware=""):
+def args_for(o, action, choices, boxes, extra, firmware="", yes=False):
     """The apply script's arguments for these picks. choices: {choice name: option index}; boxes: {box name: bool}; extra: tokens;
-    firmware: the version the camera shows, passed as --firmware (empty: the script asks it). The script still checks the value."""
+    firmware: the version the camera shows, passed as --firmware (empty: the script asks it). The script still checks the value.
+    yes: -y, so the script does not ask to type YES (the window's Apply popup confirms instead)."""
     firmware = firmware.strip()
     if firmware and not FIRMWARE_FORM.match(firmware):
         raise ValueError("firmware version: digits and dots only, as the camera shows it (e.g. 6.02)")
@@ -86,7 +86,7 @@ def args_for(o, action, choices, boxes, extra, firmware=""):
     if bad:
         raise ValueError("not an option of this kit: %s (allowed: %s)" % (" ".join(bad), " ".join(o.get("extra", [])) or "none"))
     args += [t for t in extra if t not in args]
-    return args + (["--firmware", firmware] if firmware else [])
+    return args + (["--firmware", firmware] if firmware else []) + (["-y"] if yes else [])
 
 
 def child_command(desk, o, args, frozen=FROZEN, system=SYSTEM):
@@ -211,7 +211,49 @@ COLOURS = {                                                               # macO
     "dim": ("systemSecondaryLabelColor", "#555"),
     "accent": ("systemLinkColor", "#1E5FA8"),
     "error": ("systemSystemRedColor", "#B00020"),
+    "warn": ("systemSystemOrangeColor", "#B85C00"),
 }
+EXPERIMENTAL = re.compile(r"not yet run|has not run|not run on|untested|offline-emulated", re.I)
+
+
+def is_experimental(item):
+    """A mod whose own name or description in kit_options.json says it has not run on this camera (built and emulated only)."""
+    return bool(EXPERIMENTAL.search("%s %s" % (item.get("name", ""), item.get("text", ""))))
+
+
+def action_group(a):
+    """open: an open-gate state; single: one mod on its own (--*-only); putback: undoes one (--*-putback)."""
+    if any(t.endswith("-putback") for t in a["args"]):
+        return "putback"
+    if any(t.endswith("-only") for t in a["args"]):
+        return "single"
+    return "open"
+
+
+class Tooltip:
+    """A short text next to a widget while the pointer is on it."""
+
+    def __init__(self, widget, text, wrap=380):
+        self.widget, self.text, self.wrap, self.tip = widget, text, wrap, None
+        widget.bind("<Enter>", self.show, add="+")
+        widget.bind("<Leave>", self.hide, add="+")
+        widget.bind("<ButtonPress>", self.hide, add="+")
+
+    def show(self, _e=None):
+        if self.tip is not None:
+            return
+        x, y = self.widget.winfo_rootx() + 20, self.widget.winfo_rooty() + self.widget.winfo_height() + 4
+        self.tip = tk.Toplevel(self.widget)
+        self.tip.wm_overrideredirect(True)
+        self.tip.wm_geometry("+%d+%d" % (x, y))
+        frame = ttk.Frame(self.tip, padding=8, relief="solid", borderwidth=1)
+        frame.pack()
+        ttk.Label(frame, text=self.text, wraplength=self.wrap, justify="left").pack()
+
+    def hide(self, _e=None):
+        if self.tip is not None:
+            self.tip.destroy()
+            self.tip = None
 
 
 def colours(root):
@@ -311,75 +353,124 @@ class App:
                 pass
 
         self.widgets = []
-        self.heading(inner, "Camera")
-        row = ttk.Frame(inner)
-        row.pack(anchor="w")
-        ttk.Label(row, text="Firmware version the camera shows (Menu > Setup > Version):").pack(side="left")
+        self.extra = tk.StringVar(value="")
         self.firmware = tk.StringVar(value="")
-        e = ttk.Entry(row, textvariable=self.firmware, width=8)
-        e.pack(side="left", padx=(6, 0))
-        e.bind("<KeyRelease>", lambda _e: self.refresh())
-        self.widgets.append(e)
-        ttk.Label(inner, text="Empty: the script asks it at each run. Either way it must be the version the kit is for, or nothing is sent.",
-                  foreground=self.c["dim"], wraplength=460).pack(anchor="w")
+        self.keychain = tk.BooleanVar(value=False)
+        self.skip_yes = tk.BooleanVar(value=False)
+        W = 450                                                           # wrap width of the pane's text
 
-        self.heading(inner, "What to apply")
+        # Mods to apply: open gate states, single mods, and (folded away) the put-backs.
+        self.heading(inner, "Mods to apply")
         self.action = tk.IntVar(value=0)
+        groups = {"open": [], "single": [], "putback": []}
         for i, a in enumerate(o["actions"]):
-            b = ttk.Radiobutton(inner, text=a["name"], value=i, variable=self.action, command=self.refresh)
-            b.pack(anchor="w", pady=(4, 0))
-            self.widgets.append(b)
-            if a.get("text"):
-                ttk.Label(inner, text=a["text"], foreground=self.c["dim"], wraplength=460).pack(anchor="w", padx=(22, 0))
+            groups[action_group(a)].append(i)
+        for key, title in (("open", "Open gate"), ("single", "One mod on its own (on top of what is applied)")):
+            if groups[key]:
+                self.subheading(inner, title)
+                for i in groups[key]:
+                    self.action_row(inner, i)
+        if groups["putback"]:
+            self.putback_open = tk.BooleanVar(value=False)
+            self.putback_toggle = ttk.Checkbutton(inner, text="Show put-backs (undo one mod without a cold boot)", variable=self.putback_open,
+                                                  command=self.show_putbacks)
+            self.putback_toggle.pack(anchor="w", pady=(8, 0))
+            self.putback_frame = ttk.Frame(inner)
+            ttk.Label(self.putback_frame, text="A cold boot (battery out for 10 seconds) removes every mod at once; you only need these to undo "
+                                               "one without restarting.", foreground=self.c["dim"], wraplength=W).pack(anchor="w")
+            for i in groups["putback"]:
+                self.action_row(self.putback_frame, i)
+            self.putback_anchor = ttk.Frame(inner)                        # the folded section goes back in here
+            self.putback_anchor.pack(anchor="w")
+        self.action_text = ttk.Label(inner, text="", foreground=self.c["dim"], wraplength=W, justify="left")
+        self.action_text.pack(anchor="w", pady=(6, 0))
+
+        # Recording settings: each kit choice as a drop-down.
         self.choice_vars = {}
-        for ch in o.get("choices", []):
-            self.heading(inner, ch["name"])
-            v = tk.IntVar(value=ch.get("default", 0))
-            self.choice_vars[ch["name"]] = v
-            for i, opt in enumerate(ch["options"]):
-                b = ttk.Radiobutton(inner, text=opt["name"], value=i, variable=v, command=self.refresh)
-                b.pack(anchor="w")
-                self.widgets.append(b)
+        if o.get("choices"):
+            self.heading(inner, "Recording settings")
+            grid = ttk.Frame(inner)
+            grid.pack(anchor="w", fill="x")
+            for r, ch in enumerate(o["choices"]):
+                v = tk.IntVar(value=ch.get("default", 0))
+                self.choice_vars[ch["name"]] = v
+                ttk.Label(grid, text=ch["name"]).grid(row=r, column=0, sticky="w", padx=(0, 8), pady=2)
+                names = [opt["name"] + ("   [experimental]" if is_experimental(opt) else "") for opt in ch["options"]]
+                cb = ttk.Combobox(grid, values=names, state="readonly", width=46)
+                cb.grid(row=r, column=1, sticky="w", pady=2)
+                cb.current(v.get())
+                cb.bind("<<ComboboxSelected>>", lambda _e, v=v, cb=cb: (v.set(cb.current()), self.refresh()))
+                v.trace_add("write", lambda *_a, v=v, cb=cb: cb.current(v.get()))
+                self.widgets.append(cb)
+
+        # Add-ons: the boxes, their text on hover and while ticked.
         self.box_vars = {}
         if o.get("boxes"):
-            self.heading(inner, "Options")
+            self.heading(inner, "Add-ons")
+            ttk.Label(inner, text="Hover over one for what it does.", foreground=self.c["dim"]).pack(anchor="w")
+        self.box_texts = {}
         for bx in o.get("boxes", []):
             v = tk.BooleanVar(value=bool(bx.get("default", False)))
             self.box_vars[bx["name"]] = v
-            b = ttk.Checkbutton(inner, text=bx["name"], variable=v, command=self.refresh)
-            b.pack(anchor="w", pady=(2, 0))
+            row = ttk.Frame(inner)
+            row.pack(anchor="w", pady=(3, 0))
+            b = ttk.Checkbutton(row, text=bx["name"], variable=v, command=self.refresh)
+            b.pack(side="left")
             self.widgets.append(b)
+            if is_experimental(bx):
+                self.badge(row, lambda v=v: (v.set(not v.get()), self.refresh()))
             if bx.get("text"):
-                ttk.Label(inner, text=bx["text"], foreground=self.c["dim"], wraplength=460).pack(anchor="w", padx=(22, 0))
-        self.extra = tk.StringVar(value="")
+                Tooltip(b, bx["text"])
+                self.box_texts[bx["name"]] = ttk.Label(inner, text=bx["text"], foreground=self.c["dim"], wraplength=W - 22)
+                self.box_texts[bx["name"]].pack_forget()
+                self.box_rows = getattr(self, "box_rows", {})
+                self.box_rows[bx["name"]] = row
         if o.get("extra"):
             self.heading(inner, "Extra options (as on the launcher's command line)")
             e = ttk.Entry(inner, textvariable=self.extra, width=60)
             e.pack(anchor="w")
             e.bind("<KeyRelease>", lambda _e: self.refresh())
             self.widgets.append(e)
-            ttk.Label(inner, text="Allowed: " + "  ".join(o["extra"]), foreground=self.c["dim"], wraplength=460).pack(anchor="w")
+            ttk.Label(inner, text="Allowed: " + "  ".join(o["extra"]), foreground=self.c["dim"], wraplength=W).pack(anchor="w")
         if o.get("before"):
             self.heading(inner, "Before a live run")
             for line in o["before"]:
-                ttk.Label(inner, text="• " + line, wraplength=460).pack(anchor="w")
-        self.keychain = tk.BooleanVar(value=False)
+                ttk.Label(inner, text="• " + line, wraplength=W).pack(anchor="w")
+
+        # Camera and confirmation: firmware, password, YES.
+        self.heading(inner, "Camera and confirmation")
+        row = ttk.Frame(inner)
+        row.pack(anchor="w")
+        ttk.Label(row, text="Firmware version the camera shows (Menu > Setup > Version):").pack(side="left")
+        e = ttk.Entry(row, textvariable=self.firmware, width=8)
+        e.pack(side="left", padx=(6, 0))
+        e.bind("<KeyRelease>", lambda _e: self.refresh())
+        self.widgets.append(e)
+        ttk.Label(inner, text="Empty: the script asks it at each run. Either way it must be the version the kit is for, or nothing is sent.",
+                  foreground=self.c["dim"], wraplength=W).pack(anchor="w")
+        b = ttk.Checkbutton(inner, text="Skip typing YES (-y): the Apply popup is the confirmation", variable=self.skip_yes, command=self.refresh)
+        b.pack(anchor="w", pady=(8, 0))
+        self.widgets.append(b)
+        ttk.Label(inner, text="Passes -y to the script, so it does not ask to type YES. The Apply popup still comes up, and every "
+                              "other check the script makes still stops the run.", foreground=self.c["dim"], wraplength=W - 22
+                  ).pack(anchor="w", padx=(22, 0))
         if SYSTEM != "windows":
             ttk.Label(inner, text="Apply asks for your %s password once while this window is open%s: taking the camera over from the "
                                   "system's own USB driver needs admin rights. Only the apply process gets them."
                                   % ("Mac" if SYSTEM == "macos" else "account", " (or never, with the box below)" if SYSTEM == "macos" else ""),
-                      foreground=self.c["dim"], wraplength=460).pack(anchor="w", pady=(8, 0))
+                      foreground=self.c["dim"], wraplength=W).pack(anchor="w", pady=(8, 0))
         if SYSTEM == "macos":
             b = ttk.Checkbutton(inner, text="Remember my password in the login Keychain", variable=self.keychain, command=self.keychain_toggled)
             b.pack(anchor="w", pady=(2, 0))
             if KEYCHAIN is None:
                 b.state(["disabled"])
                 ttk.Label(inner, text="Not available: the keyring package is missing (run setup.command again).",
-                          foreground=self.c["dim"], wraplength=460).pack(anchor="w", padx=(22, 0))
+                          foreground=self.c["dim"], wraplength=W).pack(anchor="w", padx=(22, 0))
             else:
                 self.widgets.append(b)
                 ttk.Label(inner, text="Saved after sudo accepts it, removed when sudo refuses it or you untick this.",
-                          foreground=self.c["dim"], wraplength=460).pack(anchor="w", padx=(22, 0))
+                          foreground=self.c["dim"], wraplength=W - 22).pack(anchor="w", padx=(22, 0))
+        ttk.Frame(inner, height=12).pack()
 
         buttons = ttk.Frame(right)
         buttons.pack(fill="x")
@@ -389,12 +480,65 @@ class App:
         self.b_folder = ttk.Button(buttons, text="Sessions folder", command=self.open_folder)
         for b in [self.b_apply] + self.mode_buttons + [self.b_stop, self.b_folder]:
             b.pack(side="left", padx=(0, 6))
-        ttk.Button(buttons, text="About", command=self.about).pack(side="right")
+        tips = {"Self-test": "Runs the script's own offline checks. Nothing is sent to the camera.",
+                "Dry run": "Runs the whole plan on the simulated camera. Nothing is sent to the camera."}
+        Tooltip(self.b_apply, "Confirms in a popup, then sends the picked mods to the camera over USB (memory only).")
+        for b, m in zip(self.mode_buttons, o.get("modes", [])):
+            Tooltip(b, tips.get(m["name"], "Runs the script with %s. Nothing is sent to the camera." % " ".join(m["args"])))
+        Tooltip(self.b_stop, "Stops the script while it waits for the camera, before anything is sent.")
+        Tooltip(self.b_folder, "Opens the folder where each run saves its log and results.")
         self.cmdline = ttk.Label(right, text="", foreground=self.c["accent"], wraplength=640)
         self.cmdline.pack(anchor="w", pady=(6, 0))
-        self.log = ScrolledText(right, font=("Courier", 9), wrap="none", height=40, undo=False)
-        self.log.pack(fill="both", expand=True, pady=(6, 0))
-        ttk.Label(self.root, text=about_lines(o)[1], foreground=self.c["dim"], padding=(10, 0, 10, 6)).pack(side="bottom", anchor="w")
+        logframe = ttk.Frame(right)
+        logframe.pack(fill="both", expand=True, pady=(6, 0))
+        logbar = ttk.Scrollbar(logframe, orient="vertical")
+        self.log = tk.Text(logframe, font=("Courier", 9), wrap="none", height=40, undo=False, borderwidth=0, highlightthickness=0,
+                           padx=6, pady=4, yscrollcommand=logbar.set)
+        logbar.configure(command=self.log.yview)
+        logbar.pack(side="right", fill="y")
+        self.log.pack(side="left", fill="both", expand=True)
+        foot = ttk.Frame(self.root, padding=(10, 0, 10, 6))
+        foot.pack(side="bottom", fill="x")
+        ttk.Label(foot, text=about_lines(o)[1], foreground=self.c["dim"]).pack(side="left")
+        ttk.Button(foot, text="About", command=self.about).pack(side="right")
+
+    def experimental_picks(self, action, choices, boxes):
+        """The names of the picked mods whose own text says they have not run on this camera, for the Apply popup."""
+        out = []
+        if is_experimental(self.o["actions"][action]):
+            out.append(self.o["actions"][action]["name"])
+        for ch in self.o.get("choices", []):
+            opt = ch["options"][choices.get(ch["name"], ch.get("default", 0))]
+            if is_experimental(opt):
+                out.append("%s: %s" % (ch["name"], opt["name"]))
+        out += [b["name"] for b in self.o.get("boxes", []) if boxes.get(b["name"]) and is_experimental(b)]
+        return out
+
+    def subheading(self, parent, text):
+        ttk.Label(parent, text=text, font=("TkDefaultFont", 11, "bold")).pack(anchor="w", pady=(6, 0))
+
+    def badge(self, row, on_click):
+        """EXPERIMENTAL next to a mod whose own text says it has not run on this camera."""
+        lab = ttk.Label(row, text="EXPERIMENTAL", foreground=self.c["warn"], font=("TkDefaultFont", 9, "bold"))
+        lab.pack(side="left", padx=(6, 0))
+        lab.bind("<Button-1>", lambda _e: on_click())
+        Tooltip(lab, "Not yet run on this camera (built and emulated only), as its description says. Report what happens.")
+
+    def action_row(self, parent, i):
+        a = self.o["actions"][i]
+        row = ttk.Frame(parent)
+        row.pack(anchor="w", pady=(2, 0))
+        b = ttk.Radiobutton(row, text=a["name"], value=i, variable=self.action, command=self.refresh)
+        b.pack(side="left")
+        self.widgets.append(b)
+        if is_experimental(a):
+            self.badge(row, lambda: (self.action.set(i), self.refresh()))
+
+    def show_putbacks(self):
+        if self.putback_open.get():
+            self.putback_frame.pack(in_=self.putback_anchor, anchor="w", padx=(22, 0))
+        else:
+            self.putback_frame.pack_forget()
 
     def scroll_left(self, event):
         """Wheel and trackpad over the left pane, wherever the pointer is in it (a box, a label, the canvas itself). Over the log the
@@ -427,6 +571,7 @@ class App:
         s = read_settings(self.settings_file)
         action, choices, boxes, extra, firmware = picks_from_settings(self.o, s)
         self.keychain.set(KEYCHAIN is not None and s.get("keychain") is True)
+        self.skip_yes.set(s.get("skip_yes") is True)
         self.action.set(action)
         for name, i in choices.items():
             self.choice_vars[name].set(i)
@@ -434,11 +579,15 @@ class App:
             self.box_vars[name].set(on)
         self.extra.set(extra)
         self.firmware.set(firmware)
+        if action_group(self.o["actions"][action]) == "putback":           # a put-back was picked last time: show it
+            self.putback_open.set(True)
+            self.show_putbacks()
 
     def save(self):
         """Your picks, written when they change. Never the password. A failure is reported once and the window goes on."""
         s = settings_from_picks(self.o, *self.picks())
         s["keychain"] = bool(self.keychain.get())
+        s["skip_yes"] = bool(self.skip_yes.get())
         if s == self.saved:
             return
         try:
@@ -466,8 +615,15 @@ class App:
 
     def refresh(self):
         self.save()
+        a = self.o["actions"][self.action.get()]
+        self.action_text.configure(text=a.get("text", ""))
+        for name, lab in self.box_texts.items():                         # a ticked add-on shows what it does
+            if self.box_vars[name].get():
+                lab.pack(anchor="w", padx=(22, 0), after=self.box_rows[name])
+            else:
+                lab.pack_forget()
         try:
-            args = args_for(self.o, *self.picks())
+            args = args_for(self.o, *self.picks(), yes=self.skip_yes.get())
             self.cmdline.configure(text="%s %s" % (Path(self.o["apply"]).name, " ".join(args)), foreground=self.c["accent"])
             ok = True
         except ValueError as exc:
@@ -533,7 +689,7 @@ class App:
     def run(self, mode):
         action, choices, boxes, extra, firmware = self.picks()
         try:
-            args = args_for(self.o, action, choices, boxes, extra, firmware)
+            args = args_for(self.o, action, choices, boxes, extra, firmware, yes=self.skip_yes.get())
         except ValueError as exc:
             self.say("!! " + str(exc))
             return
@@ -543,9 +699,16 @@ class App:
         if live:
             a = self.o["actions"][action]
             notes = "\n".join("• " + x for x in self.o.get("before", []))
-            asks = "YES" if "--firmware" in args else "the firmware version and YES"
-            if not messagebox.askokcancel(self.o.get("title", "Apply"), "%s\n\n%s %s\n\n%s\n\nThe script asks %s before anything is sent."
-                                          % (a["name"], Path(self.o["apply"]).name, " ".join(args), notes, asks), parent=self.root):
+            asks = [] if "--firmware" in args else ["the firmware version"]
+            if not self.skip_yes.get():
+                asks.append("YES")
+            last = ("The script asks %s before anything is sent." % " and ".join(asks) if asks else
+                    "This is the only confirmation: OK starts sending to the camera once the script's own checks pass.")
+            risky = self.experimental_picks(action, choices, boxes)
+            warn = ("EXPERIMENTAL, not yet run on this camera:\n" + "\n".join("• " + x for x in risky) + "\n\n") if risky else ""
+            if not messagebox.askokcancel(self.o.get("title", "Apply"), "%s\n\n%s%s %s\n\n%s\n\n%s"
+                                          % (a["name"], warn, Path(self.o["apply"]).name, " ".join(args), notes, last),
+                                          icon="warning" if risky else "question", parent=self.root):
                 return
         cmd = child_command(self.desk, self.o, args)
         password = None
