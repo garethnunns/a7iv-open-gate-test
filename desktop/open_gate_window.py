@@ -340,7 +340,8 @@ class App:
         bar = ttk.Scrollbar(left, orient="vertical", command=canvas.yview)
         inner = ttk.Frame(canvas)
         inner.bind("<Configure>", lambda e: canvas.configure(scrollregion=canvas.bbox("all")))
-        canvas.create_window((0, 0), window=inner, anchor="nw")
+        inner_id = canvas.create_window((0, 0), window=inner, anchor="nw")
+        canvas.bind("<Configure>", lambda e: canvas.itemconfigure(inner_id, width=e.width))   # the pane's content is as wide as the pane
         canvas.configure(yscrollcommand=bar.set)
         canvas.pack(side="left", fill="both", expand=True)
         bar.pack(side="right", fill="y")
@@ -365,7 +366,7 @@ class App:
         groups = {"open": [], "single": [], "putback": []}
         for i, a in enumerate(o["actions"]):
             groups[action_group(a)].append(i)
-        for key, title in (("open", "Open gate"), ("single", "One mod on its own (on top of what is applied)")):
+        for key, title in (("open", "Open gate"), ("single", "Single mods")):
             if groups[key]:
                 self.subheading(inner, title)
                 for i in groups[key]:
@@ -382,8 +383,7 @@ class App:
                 self.action_row(self.putback_frame, i)
             self.putback_anchor = ttk.Frame(inner)                        # the folded section goes back in here
             self.putback_anchor.pack(anchor="w")
-        self.action_text = ttk.Label(inner, text="", foreground=self.c["dim"], wraplength=W, justify="left")
-        self.action_text.pack(anchor="w", pady=(6, 0))
+        self.action_text = ttk.Label(inner, text="", foreground=self.c["dim"], wraplength=W - 22, justify="left")   # under the picked mod
 
         # Recording settings: each kit choice as a drop-down.
         self.choice_vars = {}
@@ -391,13 +391,14 @@ class App:
             self.heading(inner, "Recording settings")
             grid = ttk.Frame(inner)
             grid.pack(anchor="w", fill="x")
+            grid.columnconfigure(1, weight=1)
             for r, ch in enumerate(o["choices"]):
                 v = tk.IntVar(value=ch.get("default", 0))
                 self.choice_vars[ch["name"]] = v
                 ttk.Label(grid, text=ch["name"]).grid(row=r, column=0, sticky="w", padx=(0, 8), pady=2)
                 names = [opt["name"] + ("   [experimental]" if is_experimental(opt) else "") for opt in ch["options"]]
-                cb = ttk.Combobox(grid, values=names, state="readonly", width=46)
-                cb.grid(row=r, column=1, sticky="w", pady=2)
+                cb = ttk.Combobox(grid, values=names, state="readonly", width=12)
+                cb.grid(row=r, column=1, sticky="ew", pady=2, padx=(0, 4))   # as wide as the pane allows
                 cb.current(v.get())
                 cb.bind("<<ComboboxSelected>>", lambda _e, v=v, cb=cb: (v.set(cb.current()), self.refresh()))
                 v.trace_add("write", lambda *_a, v=v, cb=cb: cb.current(v.get()))
@@ -432,11 +433,6 @@ class App:
             e.bind("<KeyRelease>", lambda _e: self.refresh())
             self.widgets.append(e)
             ttk.Label(inner, text="Allowed: " + "  ".join(o["extra"]), foreground=self.c["dim"], wraplength=W).pack(anchor="w")
-        if o.get("before"):
-            self.heading(inner, "Before a live run")
-            for line in o["before"]:
-                ttk.Label(inner, text="• " + line, wraplength=W).pack(anchor="w")
-
         # Camera and confirmation: firmware, password, YES.
         self.heading(inner, "Camera and confirmation")
         row = ttk.Frame(inner)
@@ -470,6 +466,10 @@ class App:
                 self.widgets.append(b)
                 ttk.Label(inner, text="Saved after sudo accepts it, removed when sudo refuses it or you untick this.",
                           foreground=self.c["dim"], wraplength=W - 22).pack(anchor="w", padx=(22, 0))
+        if o.get("before"):
+            self.heading(inner, "Before a live run")
+            for line in o["before"]:
+                ttk.Label(inner, text="• " + line, wraplength=W).pack(anchor="w")
         ttk.Frame(inner, height=12).pack()
 
         buttons = ttk.Frame(right)
@@ -528,6 +528,8 @@ class App:
         a = self.o["actions"][i]
         row = ttk.Frame(parent)
         row.pack(anchor="w", pady=(2, 0))
+        self.action_rows = getattr(self, "action_rows", {})
+        self.action_rows[i] = (parent, row)
         b = ttk.Radiobutton(row, text=a["name"], value=i, variable=self.action, command=self.refresh)
         b.pack(side="left")
         self.widgets.append(b)
@@ -617,6 +619,8 @@ class App:
         self.save()
         a = self.o["actions"][self.action.get()]
         self.action_text.configure(text=a.get("text", ""))
+        parent, row = self.action_rows[self.action.get()]
+        self.action_text.pack(in_=parent, after=row, anchor="w", padx=(22, 0), pady=(0, 4))
         for name, lab in self.box_texts.items():                         # a ticked add-on shows what it does
             if self.box_vars[name].get():
                 lab.pack(anchor="w", padx=(22, 0), after=self.box_rows[name])

@@ -27,7 +27,7 @@ The window needs tkinter in that Python:
 - **Stop waiting** is Ctrl+C for the script. Use it while it waits for the camera, when nothing has been sent yet. During a step, let
   it finish.
 - **Sessions folder** opens the folder where the apply saves its sessions.
-- **The left pane**: open-gate states and single mods are grouped. The put-backs are folded away under "Show put-backs", because a
+- **The left pane**: open-gate states and single mods are grouped, with the picked one's description under it. The put-backs are folded away under "Show put-backs", because a
   cold boot removes every mod anyway. The recording settings are drop-downs. An add-on's description shows when you hover over it or
   tick it. **EXPERIMENTAL** marks every mod whose own description says it has not run on this camera yet, and the Apply popup lists
   the experimental ones you picked.
