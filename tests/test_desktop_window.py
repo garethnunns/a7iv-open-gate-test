@@ -74,6 +74,29 @@ class SettingsTests(unittest.TestCase):
         self.assertEqual(w.read_settings(self.path.with_name("missing.json")), {})
 
 
+class Event:
+    def __init__(self, type, delta=0, num=None):
+        self.type, self.delta, self.num = type, delta, num
+
+
+@unittest.skipIf(w is None, "this Python has no tkinter")
+class ScrollTests(unittest.TestCase):
+    def test_touchpad_uses_signed_low_16_bits(self):
+        self.assertEqual(w.scroll_steps(Event("39", (3 << 16) | (-5 & 0xFFFF))), 5)
+        self.assertEqual(w.scroll_steps(Event("39", 7)), -7)
+        self.assertEqual(w.scroll_steps(Event("39", 9 << 16)), 0)                 # sideways only
+
+    def test_wheel_notches_and_small_deltas(self):
+        self.assertEqual(w.scroll_steps(Event("MouseWheel", 120)), -40)
+        self.assertEqual(w.scroll_steps(Event("MouseWheel", -240)), 80)
+        self.assertEqual(w.scroll_steps(Event("MouseWheel", -2)), 20)
+        self.assertEqual(w.scroll_steps(Event("MouseWheel", 0)), 0)
+
+    def test_x11_buttons(self):
+        self.assertEqual(w.scroll_steps(Event("ButtonPress", num=4)), -40)
+        self.assertEqual(w.scroll_steps(Event("ButtonPress", num=5)), 40)
+
+
 class FakeKeychain:
     def __init__(self):
         self.store = {}

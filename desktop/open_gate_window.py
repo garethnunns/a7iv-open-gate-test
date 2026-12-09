@@ -207,6 +207,44 @@ def keychain_delete(o):
         pass
 
 
+COLOURS = {                                                               # macOS: system colours that follow light and dark mode
+    "dim": ("systemSecondaryLabelColor", "#555"),
+    "accent": ("systemLinkColor", "#1E5FA8"),
+    "error": ("systemSystemRedColor", "#B00020"),
+}
+
+
+def colours(root):
+    """The window's text colours: the system's own on macOS (Tk 8.6.10 and later), fixed ones elsewhere or on an older Tk."""
+    out = {}
+    for key, (system_name, fixed) in COLOURS.items():
+        out[key] = fixed
+        if sys.platform == "darwin":
+            try:
+                root.winfo_rgb(system_name)
+                out[key] = system_name
+            except tk.TclError:
+                pass
+    return out
+
+
+def scroll_steps(event):
+    """How far a wheel or trackpad event scrolls, in pixels (down is positive), or 0.
+
+    <MouseWheel>: one notch is 120 on Windows and Tk 9; on Tk 8.6 for macOS it is a few units. <TouchpadScroll> (Tk 9, macOS
+    trackpads): the delta holds dx in its high 16 bits and dy in its low 16 bits, both signed. <Button-4>/<Button-5>: X11."""
+    if getattr(event, "num", None) in (4, 5):
+        return -40 if event.num == 4 else 40
+    d = int(getattr(event, "delta", 0) or 0)
+    if str(event.type) in ("TouchpadScroll", "39"):
+        dy = d & 0xFFFF
+        dy = dy - 0x10000 if dy & 0x8000 else dy
+        return -dy
+    if not d:
+        return 0
+    return -d // 3 if abs(d) >= 120 else -d * 10
+
+
 def about_lines(o):
     """The About text; kit_options.json may lack the kit keys (an older options file): then the title stands in."""
     kit = o.get("kit_name") or o.get("title", "Open gate kit")
@@ -234,6 +272,7 @@ class App:
         self.run_badpw = False
         root.title(o.get("title", "Open gate"))
         root.geometry("1180x780")
+        self.c = colours(root)
         self.build()
         self.restore()
         self.refresh()
@@ -248,7 +287,7 @@ class App:
         top.pack(fill="both", expand=True)
         ttk.Label(top, text=o.get("title", ""), font=("TkDefaultFont", 18, "bold")).pack(anchor="w")
         if o.get("subtitle"):
-            ttk.Label(top, text=o["subtitle"], foreground="#555").pack(anchor="w")
+            ttk.Label(top, text=o["subtitle"], foreground=self.c["dim"]).pack(anchor="w")
         body = ttk.PanedWindow(top, orient="horizontal")
         body.pack(fill="both", expand=True, pady=(8, 0))
         left = ttk.Frame(body, width=500)
@@ -263,9 +302,13 @@ class App:
         canvas.configure(yscrollcommand=bar.set)
         canvas.pack(side="left", fill="both", expand=True)
         bar.pack(side="right", fill="y")
-        wheel = lambda e: canvas.yview_scroll(int(-e.delta / 120) or (-1 if e.delta > 0 else 1), "units")
-        canvas.bind("<Enter>", lambda e: canvas.bind_all("<MouseWheel>", wheel))
-        canvas.bind("<Leave>", lambda e: canvas.unbind_all("<MouseWheel>"))
+        canvas.configure(yscrollincrement=1)                              # one unit is one pixel: smooth trackpad scrolling
+        self.left_canvas = canvas
+        for event in ("<MouseWheel>", "<TouchpadScroll>", "<Button-4>", "<Button-5>"):
+            try:
+                self.root.bind_all(event, self.scroll_left, add="+")
+            except tk.TclError:                                           # <TouchpadScroll> is Tk 9 only
+                pass
 
         self.widgets = []
         self.heading(inner, "Camera")
@@ -278,7 +321,7 @@ class App:
         e.bind("<KeyRelease>", lambda _e: self.refresh())
         self.widgets.append(e)
         ttk.Label(inner, text="Empty: the script asks it at each run. Either way it must be the version the kit is for, or nothing is sent.",
-                  foreground="#555", wraplength=460).pack(anchor="w")
+                  foreground=self.c["dim"], wraplength=460).pack(anchor="w")
 
         self.heading(inner, "What to apply")
         self.action = tk.IntVar(value=0)
@@ -287,7 +330,7 @@ class App:
             b.pack(anchor="w", pady=(4, 0))
             self.widgets.append(b)
             if a.get("text"):
-                ttk.Label(inner, text=a["text"], foreground="#555", wraplength=460).pack(anchor="w", padx=(22, 0))
+                ttk.Label(inner, text=a["text"], foreground=self.c["dim"], wraplength=460).pack(anchor="w", padx=(22, 0))
         self.choice_vars = {}
         for ch in o.get("choices", []):
             self.heading(inner, ch["name"])
@@ -307,7 +350,7 @@ class App:
             b.pack(anchor="w", pady=(2, 0))
             self.widgets.append(b)
             if bx.get("text"):
-                ttk.Label(inner, text=bx["text"], foreground="#555", wraplength=460).pack(anchor="w", padx=(22, 0))
+                ttk.Label(inner, text=bx["text"], foreground=self.c["dim"], wraplength=460).pack(anchor="w", padx=(22, 0))
         self.extra = tk.StringVar(value="")
         if o.get("extra"):
             self.heading(inner, "Extra options (as on the launcher's command line)")
@@ -315,7 +358,7 @@ class App:
             e.pack(anchor="w")
             e.bind("<KeyRelease>", lambda _e: self.refresh())
             self.widgets.append(e)
-            ttk.Label(inner, text="Allowed: " + "  ".join(o["extra"]), foreground="#555", wraplength=460).pack(anchor="w")
+            ttk.Label(inner, text="Allowed: " + "  ".join(o["extra"]), foreground=self.c["dim"], wraplength=460).pack(anchor="w")
         if o.get("before"):
             self.heading(inner, "Before a live run")
             for line in o["before"]:
@@ -325,18 +368,18 @@ class App:
             ttk.Label(inner, text="Apply asks for your %s password once while this window is open%s: taking the camera over from the "
                                   "system's own USB driver needs admin rights. Only the apply process gets them."
                                   % ("Mac" if SYSTEM == "macos" else "account", " (or never, with the box below)" if SYSTEM == "macos" else ""),
-                      foreground="#555", wraplength=460).pack(anchor="w", pady=(8, 0))
+                      foreground=self.c["dim"], wraplength=460).pack(anchor="w", pady=(8, 0))
         if SYSTEM == "macos":
             b = ttk.Checkbutton(inner, text="Remember my password in the login Keychain", variable=self.keychain, command=self.keychain_toggled)
             b.pack(anchor="w", pady=(2, 0))
             if KEYCHAIN is None:
                 b.state(["disabled"])
                 ttk.Label(inner, text="Not available: the keyring package is missing (run setup.command again).",
-                          foreground="#555", wraplength=460).pack(anchor="w", padx=(22, 0))
+                          foreground=self.c["dim"], wraplength=460).pack(anchor="w", padx=(22, 0))
             else:
                 self.widgets.append(b)
                 ttk.Label(inner, text="Saved after sudo accepts it, removed when sudo refuses it or you untick this.",
-                          foreground="#555", wraplength=460).pack(anchor="w", padx=(22, 0))
+                          foreground=self.c["dim"], wraplength=460).pack(anchor="w", padx=(22, 0))
 
         buttons = ttk.Frame(right)
         buttons.pack(fill="x")
@@ -347,18 +390,33 @@ class App:
         for b in [self.b_apply] + self.mode_buttons + [self.b_stop, self.b_folder]:
             b.pack(side="left", padx=(0, 6))
         ttk.Button(buttons, text="About", command=self.about).pack(side="right")
-        self.cmdline = ttk.Label(right, text="", foreground="#1E5FA8", wraplength=640)
+        self.cmdline = ttk.Label(right, text="", foreground=self.c["accent"], wraplength=640)
         self.cmdline.pack(anchor="w", pady=(6, 0))
         self.log = ScrolledText(right, font=("Courier", 9), wrap="none", height=40, undo=False)
         self.log.pack(fill="both", expand=True, pady=(6, 0))
-        ttk.Label(self.root, text=about_lines(o)[1], foreground="#555", padding=(10, 0, 10, 6)).pack(side="bottom", anchor="w")
+        ttk.Label(self.root, text=about_lines(o)[1], foreground=self.c["dim"], padding=(10, 0, 10, 6)).pack(side="bottom", anchor="w")
+
+    def scroll_left(self, event):
+        """Wheel and trackpad over the left pane, wherever the pointer is in it (a box, a label, the canvas itself). Over the log the
+        log scrolls by its own bindings, so this does nothing there."""
+        try:
+            w = self.root.winfo_containing(event.x_root, event.y_root)
+        except (KeyError, tk.TclError):                                   # a menu or dialog under the pointer
+            return
+        while w is not None and w is not self.left_canvas:
+            w = w.master
+        if w is None or self.left_canvas.yview() == (0.0, 1.0):          # not over the pane, or it all fits
+            return
+        steps = scroll_steps(event)
+        if steps:
+            self.left_canvas.yview_scroll(steps, "units")
 
     def about(self):
         """Appropriate Legal Notices (GPL-3.0 section 0; NOTICE term 1b): kit, build id, copyright, licence, contributors, no warranty."""
         messagebox.showinfo("About", "\n\n".join(about_lines(self.o)), parent=self.root)
 
     def heading(self, parent, text):
-        ttk.Label(parent, text=text, font=("TkDefaultFont", 12, "bold"), foreground="#1E5FA8").pack(anchor="w", pady=(10, 2))
+        ttk.Label(parent, text=text, font=("TkDefaultFont", 12, "bold"), foreground=self.c["accent"]).pack(anchor="w", pady=(10, 2))
 
     def picks(self):
         return (self.action.get(), {k: v.get() for k, v in self.choice_vars.items()}, {k: v.get() for k, v in self.box_vars.items()},
@@ -410,10 +468,10 @@ class App:
         self.save()
         try:
             args = args_for(self.o, *self.picks())
-            self.cmdline.configure(text="%s %s" % (Path(self.o["apply"]).name, " ".join(args)), foreground="#1E5FA8")
+            self.cmdline.configure(text="%s %s" % (Path(self.o["apply"]).name, " ".join(args)), foreground=self.c["accent"])
             ok = True
         except ValueError as exc:
-            self.cmdline.configure(text=str(exc), foreground="#B00020")
+            self.cmdline.configure(text=str(exc), foreground=self.c["error"])
             ok = False
         st = "disabled" if self.busy else "!disabled"
         for w in self.widgets + [self.b_folder]:
