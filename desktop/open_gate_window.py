@@ -14,6 +14,7 @@ What the window offers is read from desktop/kit_options.json, which the kit's pu
 import json
 import os
 import queue
+import re
 import shutil
 import subprocess
 import sys
@@ -34,6 +35,7 @@ MARK = "\x1e"
 LOG_LINES = 6000                                                          # the log box keeps the newest lines (the sessions keep everything)
 SYSTEM = "windows" if os.name == "nt" else "macos" if sys.platform == "darwin" else "linux"
 OFFLINE = ("--dry-run", "--selftest")
+FIRMWARE_FORM = re.compile(r"^[0-9]+(\.[0-9]+)*$")
 # A live run on macOS/Linux: one root shell runs the script and then gives the sessions back to you (as the kits' run.sh launchers do).
 # `trap : INT` keeps that shell alive through a stop, so the sessions are given back then too.
 AS_ROOT = ('trap : INT; private=$1; shift; "$@"; status=$?\n'
@@ -58,8 +60,12 @@ def load_options(desk):
     return o
 
 
-def args_for(o, action, choices, boxes, extra):
-    """The apply script's arguments for these picks. choices: {choice name: option index}; boxes: {box name: bool}; extra: tokens."""
+def args_for(o, action, choices, boxes, extra, firmware=""):
+    """The apply script's arguments for these picks. choices: {choice name: option index}; boxes: {box name: bool}; extra: tokens;
+    firmware: the version the camera shows, passed as --firmware (empty: the script asks it). The script still checks the value."""
+    firmware = firmware.strip()
+    if firmware and not FIRMWARE_FORM.match(firmware):
+        raise ValueError("firmware version: digits and dots only, as the camera shows it (e.g. 6.02)")
     args = list(o["actions"][action]["args"])
     for ch in o.get("choices", []):
         args += ch["options"][choices.get(ch["name"], ch.get("default", 0))]["args"]
@@ -71,7 +77,8 @@ def args_for(o, action, choices, boxes, extra):
     bad = [t for t in extra if t not in o.get("extra", [])]
     if bad:
         raise ValueError("not an option of this kit: %s (allowed: %s)" % (" ".join(bad), " ".join(o.get("extra", [])) or "none"))
-    return args + [t for t in extra if t not in args]
+    args += [t for t in extra if t not in args]
+    return args + (["--firmware", firmware] if firmware else [])
 
 
 def child_command(desk, o, args, frozen=FROZEN, system=SYSTEM):
@@ -148,9 +155,21 @@ class App:
         canvas.bind("<Enter>", lambda e: canvas.bind_all("<MouseWheel>", wheel))
         canvas.bind("<Leave>", lambda e: canvas.unbind_all("<MouseWheel>"))
 
+        self.widgets = []
+        self.heading(inner, "Camera")
+        row = ttk.Frame(inner)
+        row.pack(anchor="w")
+        ttk.Label(row, text="Firmware version the camera shows (Menu > Setup > Version):").pack(side="left")
+        self.firmware = tk.StringVar(value="")
+        e = ttk.Entry(row, textvariable=self.firmware, width=8)
+        e.pack(side="left", padx=(6, 0))
+        e.bind("<KeyRelease>", lambda _e: self.refresh())
+        self.widgets.append(e)
+        ttk.Label(inner, text="Empty: the script asks it at each run. Either way it must be the version the kit is for, or nothing is sent.",
+                  foreground="#555", wraplength=460).pack(anchor="w")
+
         self.heading(inner, "What to apply")
         self.action = tk.IntVar(value=0)
-        self.widgets = []
         for i, a in enumerate(o["actions"]):
             b = ttk.Radiobutton(inner, text=a["name"], value=i, variable=self.action, command=self.refresh)
             b.pack(anchor="w", pady=(4, 0))
@@ -218,7 +237,7 @@ class App:
 
     def picks(self):
         return (self.action.get(), {k: v.get() for k, v in self.choice_vars.items()}, {k: v.get() for k, v in self.box_vars.items()},
-                self.extra.get().split())
+                self.extra.get().split(), self.firmware.get())
 
     def refresh(self):
         try:
@@ -278,9 +297,9 @@ class App:
     # ---------------------------------------------------------------- the work process
 
     def run(self, mode):
-        action, choices, boxes, extra = self.picks()
+        action, choices, boxes, extra, firmware = self.picks()
         try:
-            args = args_for(self.o, action, choices, boxes, extra)
+            args = args_for(self.o, action, choices, boxes, extra, firmware)
         except ValueError as exc:
             self.say("!! " + str(exc))
             return
@@ -290,8 +309,9 @@ class App:
         if live:
             a = self.o["actions"][action]
             notes = "\n".join("• " + x for x in self.o.get("before", []))
-            if not messagebox.askokcancel(self.o.get("title", "Apply"), "%s\n\n%s %s\n\n%s\n\nThe script asks the firmware version and YES before "
-                                          "anything is sent." % (a["name"], Path(self.o["apply"]).name, " ".join(args), notes), parent=self.root):
+            asks = "YES" if "--firmware" in args else "the firmware version and YES"
+            if not messagebox.askokcancel(self.o.get("title", "Apply"), "%s\n\n%s %s\n\n%s\n\nThe script asks %s before anything is sent."
+                                          % (a["name"], Path(self.o["apply"]).name, " ".join(args), notes, asks), parent=self.root):
                 return
         cmd = child_command(self.desk, self.o, args)
         password = None
