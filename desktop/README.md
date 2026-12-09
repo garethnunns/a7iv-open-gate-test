@@ -12,8 +12,8 @@ with the same arguments as the launcher you picked plus the boxes you ticked. Th
    - Linux: `linux/open_gate_window.sh` (only in kits that have a `linux` folder)
 
 The window needs tkinter in that Python:
-- Windows and macOS: Python from python.org has it. Homebrew's Python leaves it out: `brew install python-tk@3.14` (the same version as
-  your Python), then start the window again. No new setup is needed.
+- Windows and macOS: Python from python.org has it. Homebrew's Python leaves it out: `macos/setup.command` installs it for you
+  (`brew install python-tk@<your Python's version>`), or run that yourself and start the window again.
 - Linux: the distribution's package (Debian/Ubuntu `python3-tk`, Fedora `python3-tkinter`, Arch `tk`).
 
 ## What it does
