@@ -102,6 +102,65 @@ def root_command(desk, o, cmd):
     return ["sudo", "-k", "-S", "-p", "", "--"] + env + ["/bin/bash", "-c", AS_ROOT, "run", str(desk.parent / o["sessions"])] + cmd
 
 
+def settings_path(o, system=SYSTEM, env=None, home=None):
+    """Where the window keeps your picks, per user and per kit, outside the kit folder (a new kit version keeps them)."""
+    env = os.environ if env is None else env
+    home = Path.home() if home is None else Path(home)
+    kit = re.sub(r"[^A-Za-z0-9 ._-]", "_", o.get("kit") or o.get("title") or "kit")
+    if system == "windows":
+        base = Path(env["APPDATA"]) / "Open Gate" if env.get("APPDATA") else home / "AppData" / "Roaming" / "Open Gate"
+    elif system == "macos":
+        base = home / "Library" / "Application Support" / "Open Gate"
+    else:
+        base = (Path(env["XDG_CONFIG_HOME"]) if env.get("XDG_CONFIG_HOME") else home / ".config") / "open-gate"
+    return base / kit / "settings.json"
+
+
+def read_settings(path):
+    """The saved picks, or {} when there are none or the file is damaged (then the window starts with the kit's defaults)."""
+    try:
+        s = json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return s if isinstance(s, dict) and s.get("format") == 1 else {}
+
+
+def write_settings(path, s):
+    """Written whole to a temporary file, then put in place, so a crash never leaves half a file."""
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(json.dumps(s, indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
+    os.replace(str(tmp), str(path))
+
+
+def settings_from_picks(o, action, choices, boxes, extra, firmware):
+    """The picks by NAME, not by position: a kit version with other or reordered options cannot turn them into different ones."""
+    return {"format": 1,
+            "action": o["actions"][action]["name"],
+            "choices": {ch["name"]: ch["options"][choices.get(ch["name"], ch.get("default", 0))]["name"] for ch in o.get("choices", [])},
+            "boxes": {b["name"]: bool(boxes.get(b["name"], b.get("default", False))) for b in o.get("boxes", [])},
+            "extra": " ".join(extra),
+            "firmware": firmware.strip()}
+
+
+def picks_from_settings(o, s):
+    """The saved picks as the window's (action, choices, boxes, extra, firmware). Anything this kit does not have: its default."""
+    names = [a["name"] for a in o["actions"]]
+    action = names.index(s["action"]) if s.get("action") in names else 0
+    saved = s.get("choices") if isinstance(s.get("choices"), dict) else {}
+    choices = {}
+    for ch in o.get("choices", []):
+        opts = [x["name"] for x in ch["options"]]
+        choices[ch["name"]] = opts.index(saved[ch["name"]]) if saved.get(ch["name"]) in opts else ch.get("default", 0)
+    saved = s.get("boxes") if isinstance(s.get("boxes"), dict) else {}
+    boxes = {b["name"]: saved[b["name"]] if isinstance(saved.get(b["name"]), bool) else bool(b.get("default", False))
+             for b in o.get("boxes", [])}
+    extra = s.get("extra") if isinstance(s.get("extra"), str) and o.get("extra") else ""
+    firmware = s.get("firmware") if isinstance(s.get("firmware"), str) else ""
+    return action, choices, boxes, extra, firmware
+
+
 def about_lines(o):
     """The About text; kit_options.json may lack the kit keys (an older options file): then the title stands in."""
     kit = o.get("kit_name") or o.get("title", "Open gate kit")
@@ -121,9 +180,13 @@ class App:
         self.child = None
         self.busy = False
         self.recent = []
+        self.settings_file = settings_path(o)
+        self.saved = None
+        self.save_failed = False
         root.title(o.get("title", "Open gate"))
         root.geometry("1180x780")
         self.build()
+        self.restore()
         self.refresh()
         root.after(60, self.poll)
         root.protocol("WM_DELETE_WINDOW", self.close)
@@ -239,7 +302,32 @@ class App:
         return (self.action.get(), {k: v.get() for k, v in self.choice_vars.items()}, {k: v.get() for k, v in self.box_vars.items()},
                 self.extra.get().split(), self.firmware.get())
 
+    def restore(self):
+        """The picks saved last time, set in the window before its first refresh (which saves them again)."""
+        action, choices, boxes, extra, firmware = picks_from_settings(self.o, read_settings(self.settings_file))
+        self.action.set(action)
+        for name, i in choices.items():
+            self.choice_vars[name].set(i)
+        for name, on in boxes.items():
+            self.box_vars[name].set(on)
+        self.extra.set(extra)
+        self.firmware.set(firmware)
+
+    def save(self):
+        """Your picks, written when they change. Never the password. A failure is reported once and the window goes on."""
+        s = settings_from_picks(self.o, *self.picks())
+        if s == self.saved:
+            return
+        try:
+            write_settings(self.settings_file, s)
+            self.saved = s
+        except OSError as exc:
+            if not self.save_failed:
+                self.save_failed = True
+                self.say("(could not save your settings to %s: %s)" % (self.settings_file, exc))
+
     def refresh(self):
+        self.save()
         try:
             args = args_for(self.o, *self.picks())
             self.cmdline.configure(text="%s %s" % (Path(self.o["apply"]).name, " ".join(args)), foreground="#1E5FA8")
@@ -407,6 +495,7 @@ class App:
             messagebox.showinfo("Close", "A run is still going: let it end first (or use Stop waiting while it waits for the camera).",
                                 parent=self.root)
             return
+        self.save()
         self.root.destroy()
 
 
