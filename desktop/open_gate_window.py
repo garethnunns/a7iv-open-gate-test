@@ -378,13 +378,13 @@ class App:
             self.putback_toggle = ttk.Checkbutton(inner, text="Show put-backs (undo one mod without a cold boot)", variable=self.putback_open,
                                                   command=self.show_putbacks)
             self.putback_toggle.pack(anchor="w", pady=(8, 0))
+            self.putback_anchor = ttk.Frame(inner)                        # the folded section goes in here; made BEFORE the section,
+            self.putback_anchor.pack(anchor="w")                          # so it lies under it (made after, it covered the put-backs)
             self.putback_frame = ttk.Frame(inner)
             ttk.Label(self.putback_frame, text="A cold boot (battery out for 10 seconds) removes every mod at once; you only need these to undo "
                                                "one without restarting.", foreground=self.c["dim"], wraplength=W).pack(anchor="w")
             for i in groups["putback"]:
                 self.action_row(self.putback_frame, i)
-            self.putback_anchor = ttk.Frame(inner)                        # the folded section goes back in here
-            self.putback_anchor.pack(anchor="w")
         self.action_text = ttk.Label(inner, text="", foreground=self.c["dim"], wraplength=W - 22, justify="left")   # under the picked mod
 
         # Recording settings: each kit choice as a drop-down.
