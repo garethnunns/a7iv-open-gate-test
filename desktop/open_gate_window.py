@@ -677,6 +677,7 @@ class App:
         # Above the buttons: how far the run has got, read from the script's own step lines.
         status = ttk.Frame(self.root, padding=(10, 4, 10, 0))
         status.pack(side="bottom", fill="x", before=top)
+        ttk.Separator(self.root, orient="horizontal").pack(side="bottom", fill="x", padx=10, pady=(6, 0), before=top)   # a thin line above it
         self.progress = StepProgress()
         self.status_text = ttk.Label(status, text="", width=70, anchor="w")
         self.status_text.pack(side="left")
