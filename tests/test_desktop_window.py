@@ -36,6 +36,7 @@ class FirmwareTests(unittest.TestCase):
         self.assertEqual(groups["4K open gate (3840 x 2560)"], "open")
         self.assertEqual(groups["Big 6 Home Screen only"], "single")
         self.assertEqual(groups["Put back Big 6"], "putback")
+        self.assertEqual(w.action_group({"args": ["--xml3x2-check"]}), "single")        # a read-only check is not a state
         self.assertFalse(w.is_experimental(OPTIONS["actions"][0]))                    # 4K: ran on the camera
         self.assertTrue(w.is_experimental({"name": "x", "text": "NOT YET RUN ON AN A7 IV"}))
         self.assertTrue(w.is_experimental({"name": "y (untested on A7 IV)"}))

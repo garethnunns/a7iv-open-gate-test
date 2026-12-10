@@ -390,10 +390,11 @@ def state_facts(a):
 
 
 def action_group(a):
-    """open: an open-gate state; single: one mod on its own (--*-only); putback: undoes one (--*-putback)."""
+    """open: an open-gate state; single: one mod on its own (--*-only) or its read-only check (--*-check); putback: undoes one
+    (--*-putback)."""
     if any(t.endswith("-putback") for t in a["args"]):
         return "putback"
-    if any(t.endswith("-only") for t in a["args"]):
+    if any(t.endswith(("-only", "-check")) for t in a["args"]):
         return "single"
     return "open"
 
