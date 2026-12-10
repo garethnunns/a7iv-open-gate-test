@@ -657,6 +657,8 @@ class App:
         table.grid(row=1, column=0, sticky="nsew")
         self.table, self.table_notes = table, {str(i): f["notes"] for i, f in facts.items()}
         self.table_font = tkfont.nametofont("TkDefaultFont")
+        # The State column as wide as its longest name (plus the tree's indent), not a fixed width
+        table.column("#0", width=max(self.table_font.measure(f["label"]) for f in facts.values()) + 34 if facts else 120, minwidth=60)
         for event in ("<Configure>", "<ButtonRelease-1>"):                # resized, or a column edge dragged
             table.bind(event, lambda _e: self.root.after_idle(self.fit_notes), add="+")
 
