@@ -151,6 +151,27 @@
     "--ibis-roll-lock-putback"
    ],
    "text": "Put back ibisroll_a7iv_v1 (level 17): restores 5 cpapp-b.bin DMA words in reverse order. A cold boot does the same."
+  },
+  {
+   "name": "3:2 XML sidecar + AVC level check (read-only)",
+   "args": [
+    "--xml3x2-check"
+   ],
+   "text": "READ-ONLY check (level 36) for xml3x2_v1: inspects all 7 guards and 8 sites in libmpr.so. Zero writes."
+  },
+  {
+   "name": "3:2 XML sidecar + AVC level fix only (untested on A7 IV)",
+   "args": [
+    "--xml3x2-only"
+   ],
+   "text": "Standalone RAM-only libmpr.so fix (xml3x2_v1, level 37): updates M01.XML VideoLayout to live open-gate dimensions (4K/5.7K/6.9K/beyond-5.7K) without bogus 16:9 and fixes Long-GOP AVC avcC level; stock 1080p/720p/16:9 untouched. OFFLINE-EMULATED ONLY — NOT YET RUN ON AN A7 IV (mechanism hardware-proven on ZV-E1 2.02)."
+  },
+  {
+   "name": "Put back 3:2 XML sidecar + AVC level fix",
+   "args": [
+    "--xml3x2-putback"
+   ],
+   "text": "Put back xml3x2_v1 (level 38): restores hook 0x252fdc first, then AVC level and cave in libmpr.so. A cold boot does the same."
   }
  ],
  "choices": [
@@ -295,6 +316,14 @@
    ],
    "default": false,
    "text": "The old way: each step in its own USB connection, with an unplug and replug of the cable in between. Off: every step in ONE connection (faster, no replugging)."
+  },
+  {
+   "name": "Scoped 3:2 XML sidecar + AVC level fix (untested on A7 IV)",
+   "args": [
+    "--xml3x2"
+   ],
+   "default": false,
+   "text": "One RAM-only step in libmpr.so (xml3x2_v1, level 37): updates M01.XML VideoLayout to live open-gate dimensions (4K/5.7K/6.9K/beyond-5.7K) without bogus 16:9 and fixes Long-GOP AVC level; stock 1080p/720p/16:9 untouched. OFFLINE-EMULATED ONLY — NOT YET RUN ON AN A7 IV (identical mechanism hardware-proven on ZV-E1 2.02)."
   }
  ],
  "extra": [
@@ -311,7 +340,8 @@
   "--no-lcd32",
   "--old-lcd",
   "--no-meta",
-  "--rate100"
+  "--rate100",
+  "--xml3x2"
  ],
  "modes": [
   {

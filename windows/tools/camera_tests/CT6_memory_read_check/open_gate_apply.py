@@ -34,6 +34,12 @@ All the steps go to the camera in ONE USB connection (one_session.py): no unplug
                  (frame rate, shutter, ISO, white balance, iris, look); ran on an A7 IV: works
     --big6-only      apply only the Big 6 step (standalone or on top of an open-gate state)
     --big6-putback   put back the Big 6 step (HOME leaves the movie custom-key lists)
+    --xml3x2     scoped 3:2 NRT XML sidecar + Long-GOP AVC level fix in libmpr.so (xml3x2_v1, level 37;
+                 dynamically reports live open-gate 4K/5.7K/6.9K/beyond-5.7K dimensions in M01.XML without bogus 16:9,
+                 stock 1080p/720p/16:9 untouched). OFFLINE-EMULATED ONLY — not yet run on an A7 IV
+    --xml3x2-check     read-only check (level 36) for xml3x2_v1 in libmpr.so; zero writes
+    --xml3x2-only      apply only xml3x2_v1 (level 37; standalone or on top of an open-gate state)
+    --xml3x2-putback   put back xml3x2_v1 (level 38; restores hook first, then AVC level and cave)
     --ibis-roll-lock          append 4-axis Anamorphic IBIS Roll Lock (ibisroll_a7iv_v1, level 16; OFFLINE-EMULATED ONLY)
     --ibis-roll-lock-only     apply only ibisroll_a7iv_v1 (level 16; standalone or on top of open-gate state)
     --ibis-roll-lock-putback  put back ibisroll_a7iv_v1 (level 17; restores 5 cpapp-b.bin DMA words in reverse order)
@@ -252,6 +258,22 @@ DDX_NOTES = [
     "Open-gate dead/hot-pixel fix (ddxbase_a7iv_v1, Issue #18): redirects open-gate 0x08c0/0x28c0 (NTSC) and 0x0880/0x2880 (PAL)",
     "defect-pixel lookups (rect_h > 3958) to Sony's full-sensor 0x8000 BASE defect list; stock 16:9, S35, and still modes pass through untouched.",
     "OFFLINE-EMULATED ONLY (21/21 Unicorn checks pass) — NOT YET RUN ON PHYSICAL A7 IV HARDWARE (same mechanism hardware-proven on ZV-E1 2.02).",
+]
+# Scoped 3:2 NRT XML sidecar + Long-GOP AVC level fix (xml3x2_v1, contrib/a7iv/xml3x2): RAM-only libmpr.so patch.
+# Writes 84B cave at 0x6e1c0 (.rela.dyn) FIRST, Long-GOP AVC level at 0x222750 SECOND, hook at 0x252fdc LAST (level 37);
+# putback restores hook FIRST, then AVC level and cave (level 38).
+# OFFLINE-EMULATED ONLY — NOT YET RUN ON PHYSICAL A7 IV HARDWARE (identical mechanism hardware-proven on ZV-E1 2.02, ArcaneLantern/zve1-open-gate-test#35).
+XML3X2_CHECK = (36, "xml3x2_v1", "9c54cef7c0c3768e600cbfb0d8caf7421254dba72501d3b756187c8340f31bad", "level3638",
+                "read-only check for xml3x2_v1 (7 guards + 8 sites in libmpr.so; zero writes)")
+XML3X2 = (37, "xml3x2_v1", "790b622a8409707e31359661e59ac46a1f5801ef224b298e1380174ddf68e43d", "level3638",
+          "scoped 3:2 XML sidecar (.rela.dyn cave at 0x6e1c0 + hook at 0x252fdc LAST) + Long-GOP AVC level fix (0x222750) in libmpr.so")
+XML3X2_PB = (38, "xml3x2_v1", "7bf862d94a35beea8d57163394dd90242bdd2c5825b10741d2987c04dc7afe01", "level3638",
+             "put back xml3x2_v1 (hook 0x252fdc FIRST, then AVC level and cave in libmpr.so)")
+XML3X2_NOTES = [
+    "Scoped 3:2 XML sidecar + Long-GOP AVC level fix (xml3x2_v1): reads live open-gate (w, h) from g_videoParamComb[0] (0x2d32bc) so",
+    "M01.XML reports the true open-gate size (3840x2560, 5760x3840, 6912x2880, beyond-5.7K) without a bogus aspectRatio='16:9' tag,",
+    "and fixes Long-GOP XAVC S avcC level (0x222750: b.eq -> b.hs -> L5.1/5.2/6.0). Stock 1280x720, 1920x1080, 3840x2160 are 100% untouched.",
+    "OFFLINE-EMULATED ONLY — NOT YET RUN ON PHYSICAL A7 IV HARDWARE (identical mechanism hardware-proven on ZV-E1 2.02).",
 ]
 # 4-Axis Anamorphic IBIS Roll Lock (contrib/a7iv/ibisroll): 5 DMA words in cpapp-b.bin (Pitch/Yaw/X/Y preserved).
 # OFFLINE-EMULATED ONLY — NOT YET RUN ON PHYSICAL HARDWARE.
@@ -574,6 +596,8 @@ def outcome(folder, facts_key):
         return True, "done", sha
     if f.get("nothing_to_do"):
         return True, "already in place, nothing to do", sha
+    if facts_key == "level3638" and f.get("verdict") in ("READY", "APPLIED"):
+        return True, "check " + f["verdict"], sha
     why = "; ".join((f.get("refused") or []) + (f.get("problems") or [])) or "see the lines above"
     return False, ("a step failed and was put back: " if f.get("undone") else "not done: ") + why, sha
 
@@ -835,6 +859,69 @@ def nr_standalone(putback, argv):
     say("Unplug USB. A cold boot (battery out for 10 seconds) also restores stock.")
 
 
+def xml3x2_standalone(mode, argv):
+    """Standalone read-only check (--xml3x2-check), apply (--xml3x2-only), or putback (--xml3x2-putback) of xml3x2_v1.
+    Ignores unrelated open-gate choices from the desktop window; respects --dry-run, --selftest, --replug."""
+    dry = "--dry-run" in argv
+    self_t = "--selftest" in argv
+    replug = "--replug" in argv
+    step = {"check": XML3X2_CHECK, "apply": XML3X2, "putback": XML3X2_PB}[mode]
+    steps = [step]
+    if dry or self_t:
+        return offline("--dry-run" if dry else "--selftest", steps, one=not replug)
+    titles = {
+        "check": "Read-only check for xml3x2_v1 (scoped 3:2 XML sidecar + AVC level) on the Sony A7 IV",
+        "apply": "Scoped 3:2 XML sidecar + Long-GOP AVC level fix (xml3x2_v1) for the Sony A7 IV",
+        "putback": "Put back xml3x2_v1 (scoped 3:2 XML sidecar + AVC level) on the Sony A7 IV",
+    }
+    say(titles[mode])
+    say("-" * 78)
+    say()
+    if mode == "check":
+        say("This is READ-ONLY (zero memory writes): checks all 7 guards and 8 sites in libmpr.so.")
+    else:
+        say("This writes TEMPORARY bytes into libmpr.so RAM (not flash, not settings).")
+        say("Nothing is written to flash. A cold boot (battery out for 10 seconds) returns the camera to stock.")
+    say()
+    for line in XML3X2_NOTES:
+        say("  - " + line)
+    say()
+    check_libraries(steps)
+    shown = firmware_shown(sys.argv[1:])
+    if mode != "check" and not confirmed(sys.argv[1:]):
+        raise SystemExit("Not confirmed. Nothing was sent.")
+    clear = last_result_sha()
+    if not replug:
+        one_session_apply(steps, shown, "ALL", clear)
+    else:
+        for n, (level, design, sha, facts_key, what) in enumerate(steps, 1):
+            try:
+                ready = wait_for_drive(first=(n == 1))
+            except KeyboardInterrupt:
+                ready = False
+            if not ready:
+                say()
+                say("STOPPED before step %d: the camera did not show as a USB drive." % n)
+                say(COLD_BOOT)
+                raise SystemExit(1)
+            ok, text, got = run_step(n, len(steps), level, design, sha, facts_key, what, shown, clear)
+            clear = got or clear
+            if not ok:
+                say()
+                say("STOPPED at step %d: %s." % (n, text))
+                say(COLD_BOOT)
+                raise SystemExit(1)
+            say()
+            say("Step %d: %s." % (n, text))
+    say()
+    say("=" * 78)
+    say({"check": "DONE: xml3x2_v1 read-only check finished.",
+         "apply": "DONE: xml3x2_v1 APPLIED (RAM only).",
+         "putback": "DONE: xml3x2_v1 PUT BACK."}[mode])
+    say("=" * 78)
+    say("Unplug USB. A cold boot (battery out for 10 seconds) also restores stock.")
+
+
 def ibisroll_standalone(putback, argv):
     """Standalone apply (--ibis-roll-lock-only) or putback (--ibis-roll-lock-putback) of ibisroll_a7iv_v1."""
     replug = "--replug" in argv
@@ -895,6 +982,11 @@ def main():
         if "--ibis-roll-lock-only" in sys.argv[1:] and "--ibis-roll-lock-putback" in sys.argv[1:]:
             raise SystemExit("--ibis-roll-lock-only and --ibis-roll-lock-putback do not go together. Nothing was sent.")
         return ibisroll_standalone("--ibis-roll-lock-putback" in sys.argv[1:], sys.argv[1:])
+    xml_modes = [m for f, m in (("--xml3x2-check", "check"), ("--xml3x2-only", "apply"), ("--xml3x2-putback", "putback")) if f in sys.argv[1:]]
+    if len(xml_modes) > 1:
+        raise SystemExit("--xml3x2-check, --xml3x2-only and --xml3x2-putback do not go together. Nothing was sent.")
+    if xml_modes:
+        return xml3x2_standalone(xml_modes[0], sys.argv[1:])
     if "--ddx-fix-only" in sys.argv[1:] or "--ddx-fix-putback" in sys.argv[1:]:
         if "--ddx-fix-only" in sys.argv[1:] and "--ddx-fix-putback" in sys.argv[1:]:
             raise SystemExit("--ddx-fix-only and --ddx-fix-putback do not go together. Nothing was sent.")
@@ -955,6 +1047,11 @@ def main():
     ap.add_argument("--ddx-fix-putback", action="store_true", help="put back the open-gate dead/hot-pixel fix (commit word first, then zero cave)")
     ap.add_argument("--big6", action="store_true", help="one more step at the end: Sony's HOME function on the movie custom keys (MENU > Setup > Operation Customize > "
                                                         "Movie Custom Key/Dial Set. > [key] > Setup > Operation Customize > HOME), which opens the FX2's Big 6 Home Screen (big6_v1; ran on an A7 IV: works)")
+    ap.add_argument("--xml3x2", action="store_true", help="scoped 3:2 NRT XML sidecar + Long-GOP AVC level fix (xml3x2_v1, level 37 in libmpr.so). "
+                                                          "OFFLINE-EMULATED ONLY — NOT YET RUN ON AN A7 IV")
+    ap.add_argument("--xml3x2-check", action="store_true", help="read-only check for xml3x2_v1 in libmpr.so (level 36; zero writes)")
+    ap.add_argument("--xml3x2-only", action="store_true", help="apply only xml3x2_v1 (standalone or on top of open gate)")
+    ap.add_argument("--xml3x2-putback", action="store_true", help="put back xml3x2_v1 (level 38; restores hook first, then AVC level and cave)")
     ap.add_argument("--ibis-roll-lock", action="store_true", help="append 4-axis Anamorphic IBIS Roll Lock (ibisroll_a7iv_v1, level 16; OFFLINE-EMULATED ONLY)")
     ap.add_argument("--replug", action="store_true", help="the old way: each step in its own USB session, with an unplug and replug of the "
                                                           "cable in between. Without it every step goes in ONE USB session (since 2026-11-29)")
@@ -1082,11 +1179,12 @@ def main():
     if args.dry_run or args.selftest:
         nr_extra = nr_steps(*nr_sel) if nr_sel else []
         ddx_extra = [DDX_CAVE, DDX_COMMIT] if ddx_fix else []
+        xml_extra = [XML3X2] if args.xml3x2 else []
         dsq_extra = [DSQ_MENU] if args.dsq_menu else []
         ibis_extra = [IBIS_ROLL_LOCK] if args.ibis_roll_lock else []
         big6_extra = [BIG6] if args.big6 else []                                    # last, as in the real run
         return offline("--dry-run" if args.dry_run else "--selftest",
-                       for_family(steps + nr_extra, "PAL" if args.pal or st.get("pal_only") or st.get("pal_size") or args.hevc25 else "NTSC") + ddx_extra + dsq_extra + ibis_extra + big6_extra,
+                       for_family(steps + nr_extra, "PAL" if args.pal or st.get("pal_only") or st.get("pal_size") or args.hevc25 else "NTSC") + ddx_extra + xml_extra + dsq_extra + ibis_extra + big6_extra,
                        one=not args.replug)
 
     say(st["title"])
@@ -1102,6 +1200,9 @@ def main():
     if ddx_fix:
         tail += [DDX_CAVE, DDX_COMMIT]
         st = dict(st, notes=st["notes"] + DDX_NOTES)
+    if args.xml3x2:
+        tail.append(XML3X2)
+        st = dict(st, notes=st["notes"] + XML3X2_NOTES)
     if args.dsq_menu:
         tail.append(DSQ_MENU)                                                       # after everything: it drives the lines those two set up
     if args.ibis_roll_lock:
