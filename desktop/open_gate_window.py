@@ -362,6 +362,10 @@ class App:
                 self.root.bind_all(event, self.scroll_left, add="+")
             except tk.TclError:                                           # <TouchpadScroll> is Tk 9 only
                 pass
+        # A scroll over a dropdown scrolls the pane; it must never change the dropdown's value
+        for event in self.root.bind_class("TCombobox"):
+            if "Wheel" in event or "TouchpadScroll" in event or event in ("<Button-4>", "<Button-5>"):
+                self.root.unbind_class("TCombobox", event)
 
         self.widgets = []
         self.extra = tk.StringVar(value="")
