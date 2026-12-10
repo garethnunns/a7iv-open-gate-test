@@ -87,6 +87,43 @@ class StateTableTests(unittest.TestCase):
         self.assertEqual((f["res"], f["remux"], f["focus"], f["c3"], f["notes"]), ("—",) * 4 + ("",))
 
 
+class StepProgressTests(unittest.TestCase):
+    def run_lines(self, lines, code=0):
+        p = w.StepProgress()
+        p.start()
+        for line in lines:
+            p.feed(line)
+        return p
+
+    def test_live_session(self):
+        p = self.run_lines(["Step 1 of 9: ogsq_v3, the full-height picture", "Step 1 of 9: done",
+                            "Step 2 of 9: outsz2560_v1, the output size"])
+        self.assertEqual((p.total, p.done, p.current), (9, 1, 2))
+        self.assertTrue(p.status().startswith("Step 2 of 9: outsz2560_v1"))
+        p.feed("Step 2 of 9: done")
+        p.finish(0)
+        self.assertEqual((p.state, p.done), ("done", 9))
+
+    def test_stopped(self):
+        p = self.run_lines(["Step 1 of 9: a", "Step 1 of 9: done", "Step 2 of 9: b", "STOPPED at step 2: not done."])
+        p.finish(1)
+        self.assertEqual((p.state, p.done), ("stopped", 1))
+        self.assertEqual(p.status(), "Stopped at step 2 of 9 (1 done).")
+
+    def test_waiting_before_any_step(self):
+        p = self.run_lines(["Waiting for the camera to show as a USB drive"])
+        self.assertIn("Starting", p.status())
+        p.finish(1)
+        self.assertEqual(p.status(), "Stopped before the first step.")
+
+    def test_offline(self):
+        p = self.run_lines(["The 6 pinned libraries are present and have the pinned hashes.", "--- step 1: level 13, x: --dry-run",
+                            "--- step 2: level 5, y: --dry-run"])
+        self.assertEqual((p.total, p.done, p.current), (6, 1, 2))
+        p.feed("The 6 steps in ONE session on the simulated camera: every check passed. Nothing was sent to any device.")
+        self.assertEqual(p.done, 6)
+
+
 class NoiseReductionNoteTests(unittest.TestCase):
     def test_note_for_every_saved_switch_off(self):
         for args in (["--nr-off"], ["--nrv-off"], ["--nr-off-only"], ["--nr-off", "--lim28-off"], ["--nrc-off"]):

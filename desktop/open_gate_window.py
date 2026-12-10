@@ -106,6 +106,78 @@ def nr_note(args):
     return ""
 
 
+class StepProgress:
+    """How far a run has got, read from the apply script's own console lines (it has no other progress output):
+    live: "Step n of N: <what>" when a step starts and again when it ends; with --replug the end is "Step n: <result>".
+    offline: "The N pinned libraries ..." then "--- step n: ..." per step. The end: DONE / every check passed, or STOPPED."""
+
+    STEP_OF = re.compile(r"^Step (\d+) of (\d+): (.*)")
+    STEP_END = re.compile(r"^Step (\d+): ")
+    OFFLINE_TOTAL = re.compile(r"^The (\d+) pinned libraries")
+    OFFLINE_STEP = re.compile(r"^--- step (\d+): (.*)")
+
+    def __init__(self):
+        self.reset()
+
+    def reset(self, state="idle"):
+        self.state, self.total, self.done, self.current, self.what, self.started = state, 0, 0, 0, "", set()
+
+    def start(self):
+        self.reset("running")
+
+    def _begin(self, n, what):
+        self.started.add(n)
+        self.current, self.what = n, what
+        self.done = max(self.done, n - 1)
+
+    def feed(self, line):
+        line = line.strip()
+        m = self.STEP_OF.match(line)
+        if m:
+            n, self.total = int(m.group(1)), max(self.total, int(m.group(2)))
+            if n in self.started:                                         # the same step reported again: it ended
+                self.done = max(self.done, n)
+                self.what = m.group(3)
+            else:
+                self._begin(n, m.group(3))
+            return
+        m = self.STEP_END.match(line)
+        if m:
+            self.done = max(self.done, int(m.group(1)))
+            return
+        m = self.OFFLINE_TOTAL.match(line)
+        if m:
+            self.total = int(m.group(1))
+            return
+        m = self.OFFLINE_STEP.match(line)
+        if m:
+            self._begin(int(m.group(1)), m.group(2))
+            return
+        if line.startswith("STOPPED") or line.startswith("STOP:"):
+            self.state = "stopped"
+        elif line.startswith("DONE") or "every check passed" in line or re.match(r"^All \d+ steps (passed|in one connection)", line):
+            self.done = max(self.done, self.total)
+
+    def finish(self, code):
+        if self.state == "running":
+            self.state = "done" if code == 0 else "stopped"
+        if self.state == "done":
+            self.done = max(self.done, self.total)
+
+    def status(self):
+        """The line shown next to the bar."""
+        if self.state == "idle":
+            return "Ready."
+        if self.state == "running" and not self.total:
+            return "Starting (waiting for the checks or the camera)…"
+        if self.state == "running":
+            return "Step %d of %d: %s" % (max(self.current, 1), self.total, self.what)
+        if self.state == "done":
+            return "Done: %d of %d steps." % (self.done, self.total) if self.total else "Finished."
+        return ("Stopped at step %d of %d (%d done)." % (self.current, self.total, self.done) if self.current
+                else "Stopped before the first step.")
+
+
 def child_command(desk, o, args, frozen=FROZEN, system=SYSTEM):
     """The work process: this kit's Python (its setup script's environment) running run_child.py on the apply script."""
     repo = desk.parent
@@ -568,6 +640,14 @@ class App:
         ttk.Label(buttons, text=about_lines(o)[1], foreground=self.c["dim"]).pack(side="left")
         ttk.Button(buttons, text="About", command=self.about).pack(side="left", padx=(10, 0))
         self.bottom_bar = buttons
+        # Above the buttons: how far the run has got, read from the script's own step lines.
+        status = ttk.Frame(self.root, padding=(10, 4, 10, 0))
+        status.pack(side="bottom", fill="x", before=top)
+        self.progress = StepProgress()
+        self.status_text = ttk.Label(status, text="", width=70, anchor="w")
+        self.status_text.pack(side="left")
+        self.progress_bar = ttk.Progressbar(status, orient="horizontal", mode="determinate", maximum=1, value=0)
+        self.progress_bar.pack(side="left", fill="x", expand=True, padx=(8, 0))
         tips = {"Self-test": "Runs the script's own offline checks. Nothing is sent to the camera.",
                 "Dry run": "Runs the whole plan on the simulated camera. Nothing is sent to the camera."}
         Tooltip(self.b_apply, "Confirms in a popup, then sends the picked mods to the camera over USB (memory only).")
@@ -852,6 +932,24 @@ class App:
 
     # ---------------------------------------------------------------- the log
 
+    def show_progress(self):
+        p = self.progress
+        text = p.status()
+        if len(text) > 110:
+            text = text[:109] + "\u2026"
+        colour = {"stopped": self.c["error"], "done": self.c["accent"]}.get(p.state, "")
+        if self.status_text.cget("text") != text:
+            self.status_text.configure(text=text, foreground=colour)
+        waiting = p.state == "running" and not p.total
+        if waiting and str(self.progress_bar.cget("mode")) != "indeterminate":
+            self.progress_bar.configure(mode="indeterminate")
+            self.progress_bar.start(15)
+        elif not waiting:
+            if str(self.progress_bar.cget("mode")) != "determinate":
+                self.progress_bar.stop()
+                self.progress_bar.configure(mode="determinate")
+            self.progress_bar.configure(maximum=max(p.total, 1), value=p.done)
+
     def say(self, line):
         self.write_log([line])
 
@@ -871,6 +969,7 @@ class App:
                 kind, *rest = self.q.get_nowait()
                 if kind == "log":
                     batch.append(rest[0])
+                    self.progress.feed(rest[0])
                     continue
                 if batch:
                     self.write_log(batch)
@@ -879,6 +978,7 @@ class App:
                     self.answer(rest[0])
                 elif kind == "done":
                     self.say("(finished, exit code %s)" % rest[0])
+                    self.progress.finish(rest[0])
                     if self.run_password is not None and not self.run_badpw:  # sudo took it: keep it for the next apply
                         self.password = self.run_password
                         if self.keychain.get() and keychain_get(self.o) != self.password and keychain_set(self.o, self.password):
@@ -896,6 +996,7 @@ class App:
             pass
         if batch:
             self.write_log(batch)
+        self.show_progress()
         self.root.after(60, self.poll)
 
     # ---------------------------------------------------------------- the work process
@@ -964,6 +1065,7 @@ class App:
                 pass
         self.child = child
         self.busy = True
+        self.progress.start()
         self.refresh()
 
         def read():
