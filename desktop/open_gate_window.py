@@ -229,6 +229,7 @@ COLOURS = {                                                               # macO
     "accent": ("systemLinkColor", "#1E5FA8"),
     "error": ("systemSystemRedColor", "#B00020"),
     "warn": ("systemSystemOrangeColor", "#B85C00"),
+    "line": ("systemSeparatorColor", "#B8B8B8"),
 }
 EXPERIMENTAL = re.compile(r"not yet run|has not run|not run on|untested|offline-emulated", re.I)
 
@@ -549,13 +550,20 @@ class App:
                 ttk.Label(inner, text="• " + line, wraplength=W).pack(anchor="w")
         ttk.Frame(inner, height=12).pack()
 
+        # The command line on top, the console in a thin frame, the buttons along the bottom with Apply on its own at the right.
+        self.cmdline = ttk.Label(right, text="", foreground=self.c["accent"], wraplength=640)
+        self.cmdline.pack(side="top", anchor="w")
         buttons = ttk.Frame(right)
-        buttons.pack(fill="x")
-        self.b_apply = ttk.Button(buttons, text="Apply to camera", command=lambda: self.run(None))
+        buttons.pack(side="bottom", fill="x", pady=(8, 0))
+        # Apply stands out: the system's default-button look (the accent fill on macOS), a bold label elsewhere.
+        style = ttk.Style()
+        style.configure("Apply.TButton", font=("TkDefaultFont", 13, "bold") if SYSTEM == "macos" else ("TkDefaultFont", 10, "bold"))
+        self.b_apply = ttk.Button(buttons, text="Apply to camera", style="Apply.TButton", default="active", command=lambda: self.run(None))
         self.mode_buttons = [ttk.Button(buttons, text=m["name"], command=lambda m=m: self.run(m["args"])) for m in o.get("modes", [])]
         self.b_stop = ttk.Button(buttons, text="Stop waiting", command=self.stop)
         self.b_folder = ttk.Button(buttons, text="Sessions folder", command=self.open_folder)
-        for b in [self.b_apply] + self.mode_buttons + [self.b_stop, self.b_folder]:
+        self.b_apply.pack(side="right")
+        for b in self.mode_buttons + [self.b_stop, self.b_folder]:
             b.pack(side="left", padx=(0, 6))
         tips = {"Self-test": "Runs the script's own offline checks. Nothing is sent to the camera.",
                 "Dry run": "Runs the whole plan on the simulated camera. Nothing is sent to the camera."}
@@ -564,10 +572,8 @@ class App:
             Tooltip(b, tips.get(m["name"], "Runs the script with %s. Nothing is sent to the camera." % " ".join(m["args"])))
         Tooltip(self.b_stop, "Stops the script while it waits for the camera, before anything is sent.")
         Tooltip(self.b_folder, "Opens the folder where each run saves its log and results.")
-        self.cmdline = ttk.Label(right, text="", foreground=self.c["accent"], wraplength=640)
-        self.cmdline.pack(anchor="w", pady=(6, 0))
-        logframe = ttk.Frame(right)
-        logframe.pack(fill="both", expand=True, pady=(6, 0))
+        logframe = tk.Frame(right, borderwidth=0, highlightthickness=1, highlightbackground=self.c["line"], highlightcolor=self.c["line"])
+        logframe.pack(side="top", fill="both", expand=True, pady=(6, 0))
         logbar = ttk.Scrollbar(logframe, orient="vertical")
         self.log = tk.Text(logframe, font=("Courier", 9), wrap="none", height=20, undo=False, borderwidth=0, highlightthickness=0,
                            padx=6, pady=4, yscrollcommand=logbar.set)
