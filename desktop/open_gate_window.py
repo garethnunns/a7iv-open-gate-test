@@ -28,7 +28,7 @@ if FROZEN and len(sys.argv) > 1 and sys.argv[1] == "--child":          # the pac
     raise SystemExit(run_child.main(sys.argv[2:]))
 
 import tkinter as tk                                                      # noqa: E402
-from tkinter import messagebox, simpledialog, ttk                         # noqa: E402
+from tkinter import font as tkfont, messagebox, simpledialog, ttk                         # noqa: E402
 
 try:                                                                      # macOS: the login Keychain, for the opt-in "remember password"
     if sys.platform != "darwin":
@@ -238,6 +238,37 @@ def is_experimental(item):
     return bool(EXPERIMENTAL.search("%s %s" % (item.get("name", ""), item.get("text", ""))))
 
 
+def aspect_ratio(w, h):
+    """The frame's shape: a common ratio by name (3:2), any other as width over height to two places (1.36:1)."""
+    r = w / h
+    for name, value in (("3:2", 1.5), ("4:3", 4 / 3), ("16:9", 16 / 9), ("2.4:1", 2.4), ("2:1", 2.0), ("1:1", 1.0)):
+        if abs(r - value) < 0.005:
+            return name
+    return "%.2f:1" % r
+
+
+def table_columns(facts):
+    """The open-gate table's columns. One where every row says the same (today: no state needs a remux) tells nothing and is left
+    out; the C3 de-squeeze cycle is left to each state's description."""
+    cols = [("res", "Resolution", 110), ("aspect", "Aspect", 70), ("remux", "Remux", 60), ("focus", "Focus frames", 95),
+            ("experimental", "Experimental", 95), ("notes", "Notes", 300)]
+    return [c for c in cols if c[0] in ("res", "aspect", "notes") or len({f[c[0]] for f in facts}) > 1]
+
+
+def ellipsize(text, width, measure):
+    """text cut to fit width pixels (measure: text -> pixels), ending in an ellipsis when cut."""
+    if measure(text) <= width:
+        return text
+    lo, hi = 0, len(text)
+    while lo < hi:
+        mid = (lo + hi + 1) // 2
+        if measure(text[:mid].rstrip() + "\u2026") <= width:
+            lo = mid
+        else:
+            hi = mid - 1
+    return text[:lo].rstrip(" ;,") + "\u2026"
+
+
 def state_facts(a):
     """One row of the open-gate table, read from the state's name and description in kit_options.json (the kit has no fields for
     these, so they are found in its own wording; anything the text doesn't say shows as a dash, never a guess)."""
@@ -245,6 +276,7 @@ def state_facts(a):
     low = text.lower()
     m = re.search(r"(\d{4})\s*x\s*(\d{4})", name) or re.search(r"(\d{4})\s*x\s*(\d{4})", text)
     res = "%s × %s" % m.groups() if m else "—"
+    aspect = aspect_ratio(int(m.group(1)), int(m.group(2))) if m else "—"
     label = re.sub(r"[\s:(]*\d{4}\s*x\s*\d{4}.*$", "", name).strip(" ,:(") or name
     label = re.sub(r",\s*PAL only$", "", label)                          # said in the notes
     if "no remux" in low or "file headers" in low:
@@ -254,9 +286,6 @@ def state_facts(a):
     else:
         remux = "—"
     notes = []
-    aspect = re.search(r"\((\d+(?:\.\d+)?:1)\)", text)
-    if aspect:
-        notes.append(aspect.group(1))
     rate = re.search(r"(\d+) Mbps", text)
     if rate:
         notes.append(rate.group(0))
@@ -267,7 +296,7 @@ def state_facts(a):
     rec = re.search(r"Record ([^.]+)", text)
     if rec:
         notes.append("record " + rec.group(1))
-    return {"label": label, "res": res, "remux": remux,
+    return {"label": label, "res": res, "aspect": aspect, "remux": remux,
             "focus": "Yes" if "focus frames" in low else "—",
             "c3": "Yes" if "c3" in low else "—",
             "experimental": "Yes" if is_experimental(a) else "No",
@@ -606,15 +635,15 @@ class App:
         groups = {"open": [], "single": [], "putback": []}
         for i, a in enumerate(o["actions"]):
             groups[action_group(a)].append(i)
-        upper.columnconfigure(0, weight=3)
+        upper.columnconfigure(0, weight=4)
         upper.columnconfigure(1, weight=1)
         rows = max(len(groups["open"]), len(groups["single"]) + 1, 4)
         ttk.Label(upper, text="Open gate", font=("TkDefaultFont", 12, "bold"), foreground=self.c["accent"]).grid(row=0, column=0, sticky="w")
         ttk.Label(upper, text="Single mods", font=("TkDefaultFont", 12, "bold"), foreground=self.c["accent"]
                   ).grid(row=0, column=1, sticky="w", padx=(12, 0))
 
-        cols = (("res", "Resolution", 110), ("remux", "Remux", 60), ("focus", "Focus frames", 95), ("c3", "C3 de-squeeze", 105),
-                ("experimental", "Experimental", 95), ("notes", "Notes", 280))
+        facts = {i: state_facts(o["actions"][i]) for i in groups["open"]}
+        cols = table_columns(list(facts.values()))
         table = ttk.Treeview(upper, columns=[c for c, _h, _w in cols], show="tree headings", selectmode="browse", height=rows)
         table.heading("#0", text="State", anchor="w")
         table.column("#0", width=150, minwidth=120, stretch=False)
@@ -622,10 +651,14 @@ class App:
             table.heading(c, text=head, anchor="w" if c == "notes" else "center")
             table.column(c, width=width, minwidth=50, stretch=(c == "notes"), anchor="w" if c == "notes" else "center")
         for i in groups["open"]:
-            f = state_facts(o["actions"][i])
+            f = facts[i]
             table.insert("", "end", iid=str(i), text=f["label"], values=[f[c] for c, _h, _w in cols],
                          tags=("experimental",) if f["experimental"] == "Yes" else ())
         table.grid(row=1, column=0, sticky="nsew")
+        self.table, self.table_notes = table, {str(i): f["notes"] for i, f in facts.items()}
+        self.table_font = tkfont.nametofont("TkDefaultFont")
+        for event in ("<Configure>", "<ButtonRelease-1>"):                # resized, or a column edge dragged
+            table.bind(event, lambda _e: self.root.after_idle(self.fit_notes), add="+")
 
         mods = ttk.Treeview(upper, columns=["experimental"], show="tree headings", selectmode="browse", height=rows)
         mods.heading("#0", text="Mod", anchor="w")
@@ -657,6 +690,12 @@ class App:
         if bg:
             self.action_text.configure(background=bg)
         self.action_text.grid(row=2, column=0, columnspan=2, sticky="ew", pady=(6, 4))
+
+    def fit_notes(self):
+        """Each note cut to the Notes column's width with an ellipsis; the full text is in the description under the table."""
+        width = int(self.table.column("notes", "width")) - 14
+        for iid, note in self.table_notes.items():
+            self.table.set(iid, "notes", ellipsize(note, width, self.table_font.measure))
 
     def tree_picked(self, tree):
         """A row clicked in the table or the mod list: that mod is picked. The put-backs heading, or a click while a run is going on,

@@ -62,6 +62,26 @@ class StateTableTests(unittest.TestCase):
         self.assertEqual((pal["label"], pal["experimental"]), ("Beyond 5.7K", "Yes"))
         self.assertIn("PAL only", pal["notes"])
 
+    def test_aspect_ratios(self):
+        self.assertEqual(w.aspect_ratio(3840, 2560), "3:2")
+        self.assertEqual(w.aspect_ratio(6912, 2880), "2.4:1")
+        self.assertEqual(w.aspect_ratio(5760, 4224), "1.36:1")
+
+    def test_columns_that_say_nothing_are_left_out(self):
+        facts = [w.state_facts(a) for a in OPTIONS["actions"] if w.action_group(a) == "open"]
+        names = [c for c, _h, _w in w.table_columns(facts)]
+        self.assertNotIn("remux", names)                                  # every state: no remux
+        self.assertNotIn("c3", names)
+        self.assertEqual(names[:2], ["res", "aspect"])
+        needs = [dict(facts[0], remux="Yes")] + facts[1:]
+        self.assertIn("remux", [c for c, _h, _w in w.table_columns(needs)])
+
+    def test_ellipsize(self):
+        measure = len                                                     # one pixel per character
+        self.assertEqual(w.ellipsize("short", 10, measure), "short")
+        cut = w.ellipsize("300 Mbps; PAL only; record 140M", 12, measure)
+        self.assertTrue(cut.endswith("…") and len(cut) <= 12, cut)
+
     def test_unsaid_facts_are_a_dash_not_a_guess(self):
         f = w.state_facts({"name": "Some state", "text": "", "args": []})
         self.assertEqual((f["res"], f["remux"], f["focus"], f["c3"], f["notes"]), ("—",) * 4 + ("",))
