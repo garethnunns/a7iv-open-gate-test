@@ -47,6 +47,124 @@ class FirmwareTests(unittest.TestCase):
 
 
 @unittest.skipIf(w is None, "this Python has no tkinter")
+class StateTableTests(unittest.TestCase):
+    def facts(self, name):
+        return w.state_facts(next(a for a in OPTIONS["actions"] if a["name"] == name))
+
+    def test_4k_row(self):
+        f = self.facts("4K open gate (3840 x 2560)")
+        self.assertEqual((f["label"], f["res"], f["remux"], f["focus"], f["c3"], f["experimental"]),
+                         ("4K open gate", "3840 × 2560", "No", "Yes", "Yes", "No"))
+
+    def test_untested_states_are_marked(self):
+        self.assertEqual(self.facts("6.9K open gate (6912 x 2880, 2.4:1, squeezed vertically)")["experimental"], "Yes")
+        pal = self.facts("Beyond 5.7K, PAL only: 6528 x 4288")
+        self.assertEqual((pal["label"], pal["experimental"]), ("Beyond 5.7K", "Yes"))
+        self.assertIn("PAL only", pal["notes"])
+
+    def test_aspect_ratios(self):
+        self.assertEqual(w.aspect_ratio(3840, 2560), "3:2")
+        self.assertEqual(w.aspect_ratio(6912, 2880), "2.4:1")
+        self.assertEqual(w.aspect_ratio(5760, 4224), "1.36:1")
+
+    def test_columns_that_say_nothing_are_left_out(self):
+        facts = [w.state_facts(a) for a in OPTIONS["actions"] if w.action_group(a) == "open"]
+        names = [c for c, _h, _w in w.table_columns(facts)]
+        self.assertNotIn("remux", names)                                  # every state: no remux
+        self.assertNotIn("c3", names)
+        self.assertEqual(names[:2], ["res", "aspect"])
+        needs = [dict(facts[0], remux="Yes")] + facts[1:]
+        self.assertIn("remux", [c for c, _h, _w in w.table_columns(needs)])
+
+    def test_ellipsize(self):
+        measure = len                                                     # one pixel per character
+        self.assertEqual(w.ellipsize("short", 10, measure), "short")
+        cut = w.ellipsize("300 Mbps; PAL only; record 140M", 12, measure)
+        self.assertTrue(cut.endswith("…") and len(cut) <= 12, cut)
+
+    def test_unsaid_facts_are_a_dash_not_a_guess(self):
+        f = w.state_facts({"name": "Some state", "text": "", "args": []})
+        self.assertEqual((f["res"], f["remux"], f["focus"], f["c3"], f["notes"]), ("—",) * 4 + ("",))
+
+
+class StepProgressTests(unittest.TestCase):
+    def run_lines(self, lines, code=0):
+        p = w.StepProgress()
+        p.start()
+        for line in lines:
+            p.feed(line)
+        return p
+
+    RULE = "=" * 78
+
+    def test_live_session(self):
+        p = self.run_lines([self.RULE, "Step 1 of 9: ogsq_v3, the full-height picture", "Step 1 of 9: done",
+                            "", self.RULE, "Step 2 of 9: outsz2560_v1, the output size"])
+        self.assertEqual((p.total, p.done, p.current), (9, 1, 2))
+        self.assertTrue(p.status().startswith("Step 2 of 9: outsz2560_v1"))
+        p.feed("Step 2 of 9: done")
+        p.finish(0)
+        self.assertEqual((p.state, p.done), ("done", 9))
+
+    def test_stopped(self):
+        p = self.run_lines([self.RULE, "Step 1 of 9: a", "Step 1 of 9: done", self.RULE, "Step 2 of 9: b", "STOPPED at step 2: not done."])
+        p.finish(1)
+        self.assertEqual((p.state, p.done), ("stopped", 1))
+        self.assertEqual(p.status(), "Stopped at step 2 of 9 (1 done).")
+
+    def test_waiting_before_any_step(self):
+        p = self.run_lines(["Waiting for the camera to show as a USB drive"])
+        self.assertIn("Starting", p.status())
+        p.finish(1)
+        self.assertEqual(p.status(), "Stopped before the first step.")
+
+    def test_simulated_passes_before_the_real_session_are_ignored(self):
+        sim = []
+        for _ in range(3):                                                # the self-test's simulated runs print the same lines
+            for n in range(1, 10):
+                sim += [self.RULE, "Step %d of 9: x" % n, "Step %d of 9: done" % n]
+        p = self.run_lines(["not done. Before it, the whole plan runs on the simulated camera, and each library passes its own refusals"]
+                           + sim)
+        self.assertEqual((p.total, p.done), (0, 0))
+        self.assertIn("simulated camera", p.status())
+        p.feed("Found a camera in service mode")
+        for line in [self.RULE, "Step 1 of 9: ogsq_v3, the full-height picture"]:
+            p.feed(line)
+        self.assertEqual((p.total, p.done, p.current), (9, 0, 1))
+
+    def test_replug(self):
+        p = self.run_lines([self.RULE, "Step 1 of 2: level 16, ddxbase: cave", self.RULE, "", "Step 1: done."])
+        self.assertEqual((p.total, p.done), (2, 1))
+
+    def test_offline(self):
+        p = self.run_lines(["The 6 pinned libraries are present and have the pinned hashes.", "--- step 1: level 13, x: --dry-run",
+                            "--- step 2: level 5, y: --dry-run"])
+        self.assertEqual((p.total, p.done, p.current), (6, 1, 2))
+        p.feed("The 6 steps in ONE session on the simulated camera: every check passed. Nothing was sent to any device.")
+        self.assertEqual(p.done, 6)
+
+
+class NoiseReductionNoteTests(unittest.TestCase):
+    def test_note_for_every_saved_switch_off(self):
+        for args in (["--nr-off"], ["--nrv-off"], ["--nr-off-only"], ["--nr-off", "--lim28-off"], ["--nrc-off"]):
+            self.assertIn("STAYS OFF after a cold boot", w.nr_note(args), args)
+
+    def test_putback_asks_for_the_saving_sequence(self):
+        note = w.nr_note(["--nr-putback", "--nr-off", "--lim28-off"])
+        self.assertIn("saving sequence", note)
+        self.assertNotIn("STAYS OFF", note)
+
+    def test_no_note_when_noise_reduction_is_untouched(self):
+        for args in ([], ["--nr-on"], ["--nrs-off"], ["--lim28-off"], ["--big6-only"]):
+            self.assertEqual(w.nr_note(args), "", args)
+
+    def test_every_nr_off_choice_gets_the_note(self):
+        nr = next(c for c in OPTIONS["choices"] if c["name"] == "Noise reduction")
+        for opt in nr["options"]:
+            saved = any(a in opt["args"] for a in ("--nr-off", "--nrv-off"))
+            self.assertEqual(bool(w.nr_note(opt["args"])), saved, opt["name"])
+
+
 class SettingsTests(unittest.TestCase):
     def setUp(self):
         self.dir = tempfile.TemporaryDirectory()

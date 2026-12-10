@@ -28,7 +28,7 @@ if FROZEN and len(sys.argv) > 1 and sys.argv[1] == "--child":          # the pac
     raise SystemExit(run_child.main(sys.argv[2:]))
 
 import tkinter as tk                                                      # noqa: E402
-from tkinter import messagebox, simpledialog, ttk                         # noqa: E402
+from tkinter import font as tkfont, messagebox, simpledialog, ttk                         # noqa: E402
 
 try:                                                                      # macOS: the login Keychain, for the opt-in "remember password"
     if sys.platform != "darwin":
@@ -87,6 +87,109 @@ def args_for(o, action, choices, boxes, extra, firmware="", yes=False):
         raise ValueError("not an option of this kit: %s (allowed: %s)" % (" ".join(bad), " ".join(o.get("extra", [])) or "none"))
     args += [t for t in extra if t not in args]
     return args + (["--firmware", firmware] if firmware else []) + (["-y"] if yes else [])
+
+
+# Noise reduction is the exception to "a cold boot returns the camera to stock": kit 2.4 (ArcaneLantern, 2026-12-10) reports that the
+# camera saves the temporal (and chroma) switch in its settings store. Not checked on a camera from this window.
+NR_SAVED_OFF = ("--nr-off", "--nrv-off", "--nr-off-only", "--nrc-off")
+NR_SAVING_SEQUENCE = "MOVIE live view, change one menu setting, take a still, then battery out for 10 seconds"
+
+
+def nr_note(args):
+    """The Apply popup's noise reduction note for these arguments, or "" when they don't touch the saved switches."""
+    if "--nr-putback" in args:
+        return ("Noise reduction: the camera saved the temporal switch, so after this put-back do the saving sequence (%s) "
+                "so it stores stock again." % NR_SAVING_SEQUENCE)
+    if any(a in args for a in NR_SAVED_OFF):
+        return ("Noise reduction off STAYS OFF after a cold boot: the camera saves the temporal switch (reported in kit 2.4). "
+                "To undo it: Show put-backs > Put back noise reduction, then the saving sequence (%s)." % NR_SAVING_SEQUENCE)
+    return ""
+
+
+class StepProgress:
+    """How far a run has got, read from the apply script's own console lines (it has no other progress output):
+    live: "Step n of N: <what>" when a step starts and again when it ends; with --replug the end is "Step n: <result>".
+    offline: "The N pinned libraries ..." then "--- step n: ..." per step. The end: DONE / every check passed, or STOPPED."""
+
+    STEP_OF = re.compile(r"^Step (\d+) of (\d+): (.*)")
+    SIMULATING = "the whole plan runs on the simulated camera"            # one session: the plan runs ~10 times simulated first,
+    LIVE = "Found a camera in service mode"                               # printing the same step lines; real steps follow this
+    STEP_END = re.compile(r"^Step (\d+): ")
+    OFFLINE_TOTAL = re.compile(r"^The (\d+) pinned libraries")
+    OFFLINE_STEP = re.compile(r"^--- step (\d+): (.*)")
+
+    def __init__(self):
+        self.reset()
+
+    def reset(self, state="idle"):
+        self.state, self.total, self.done, self.current, self.what = state, 0, 0, 0, ""
+        self.simulating, self.after_rule = False, False
+
+    def start(self):
+        self.reset("running")
+
+    def _begin(self, n, what):
+        self.current, self.what = n, what
+        self.done = max(self.done, n - 1)
+
+    def feed(self, line):
+        line = line.strip()
+        rule, self.after_rule = self.after_rule, len(line) >= 20 and set(line) == {"="}
+        if self.SIMULATING in line:
+            self.simulating = True
+            return
+        if line.startswith(self.LIVE):
+            self.simulating = False
+            self.total = self.done = self.current = 0
+            return
+        m = self.STEP_OF.match(line)
+        if m:
+            if self.simulating:
+                return
+            n, self.total = int(m.group(1)), max(self.total, int(m.group(2)))
+            if rule:                                                      # under a ==== rule: the step starts
+                self._begin(n, m.group(3))
+            else:                                                         # its result line: it ended
+                self.done = max(self.done, n)
+                self.what = m.group(3)
+            return
+        m = self.STEP_END.match(line)
+        if m:
+            self.done = max(self.done, int(m.group(1)))
+            return
+        m = self.OFFLINE_TOTAL.match(line)
+        if m:
+            self.total = int(m.group(1))
+            return
+        m = self.OFFLINE_STEP.match(line)
+        if m:
+            self._begin(int(m.group(1)), m.group(2))
+            return
+        if line.startswith("STOPPED") or line.startswith("STOP:"):
+            self.state = "stopped"
+        elif line.startswith("DONE") or "every check passed" in line or re.match(r"^All \d+ steps (passed|in one connection)", line):
+            self.done = max(self.done, self.total)
+
+    def finish(self, code):
+        if self.state == "running":
+            self.state = "done" if code == 0 else "stopped"
+        if self.state == "done":
+            self.done = max(self.done, self.total)
+
+    def status(self):
+        """The line shown next to the bar."""
+        if self.state == "idle":
+            return "Ready."
+        if self.state == "running" and self.simulating:
+            return "Checking the plan on the simulated camera…"
+        if self.state == "running" and not self.total:
+            return "Starting (checks, then waiting for the camera)…"
+        if self.state == "running":
+            return "Step %d of %d: %s" % (max(self.current, 1), self.total, self.what)
+        if self.state == "done":
+            return "Done: %d of %d steps." % (self.done, self.total) if self.total else "Finished."
+        return ("Stopped at step %d of %d (%d done)." % (self.current, self.total, self.done) if self.current
+                else "Stopped before the first step.")
 
 
 def child_command(desk, o, args, frozen=FROZEN, system=SYSTEM):
@@ -211,7 +314,7 @@ COLOURS = {                                                               # macO
     "dim": ("systemSecondaryLabelColor", "#555"),
     "accent": ("systemLinkColor", "#1E5FA8"),
     "error": ("systemSystemRedColor", "#B00020"),
-    "warn": ("systemSystemOrangeColor", "#B85C00"),
+    "line": ("systemSeparatorColor", "#B8B8B8"),
 }
 EXPERIMENTAL = re.compile(r"not yet run|has not run|not run on|untested|offline-emulated", re.I)
 
@@ -219,6 +322,71 @@ EXPERIMENTAL = re.compile(r"not yet run|has not run|not run on|untested|offline-
 def is_experimental(item):
     """A mod whose own name or description in kit_options.json says it has not run on this camera (built and emulated only)."""
     return bool(EXPERIMENTAL.search("%s %s" % (item.get("name", ""), item.get("text", ""))))
+
+
+def aspect_ratio(w, h):
+    """The frame's shape: a common ratio by name (3:2), any other as width over height to two places (1.36:1)."""
+    r = w / h
+    for name, value in (("3:2", 1.5), ("4:3", 4 / 3), ("16:9", 16 / 9), ("2.4:1", 2.4), ("2:1", 2.0), ("1:1", 1.0)):
+        if abs(r - value) < 0.005:
+            return name
+    return "%.2f:1" % r
+
+
+def table_columns(facts):
+    """The open-gate table's columns. One where every row says the same (today: no state needs a remux) tells nothing and is left
+    out; the C3 de-squeeze cycle is left to each state's description."""
+    cols = [("res", "Resolution", 110), ("aspect", "Aspect", 70), ("remux", "Remux", 60), ("focus", "Focus frames", 95),
+            ("experimental", "Experimental", 95), ("notes", "Notes", 300)]
+    return [c for c in cols if c[0] in ("res", "aspect", "notes") or len({f[c[0]] for f in facts}) > 1]
+
+
+def ellipsize(text, width, measure):
+    """text cut to fit width pixels (measure: text -> pixels), ending in an ellipsis when cut."""
+    if measure(text) <= width:
+        return text
+    lo, hi = 0, len(text)
+    while lo < hi:
+        mid = (lo + hi + 1) // 2
+        if measure(text[:mid].rstrip() + "\u2026") <= width:
+            lo = mid
+        else:
+            hi = mid - 1
+    return text[:lo].rstrip(" ;,") + "\u2026"
+
+
+def state_facts(a):
+    """One row of the open-gate table, read from the state's name and description in kit_options.json (the kit has no fields for
+    these, so they are found in its own wording; anything the text doesn't say shows as a dash, never a guess)."""
+    name, text = a.get("name", ""), a.get("text", "")
+    low = text.lower()
+    m = re.search(r"(\d{4})\s*x\s*(\d{4})", name) or re.search(r"(\d{4})\s*x\s*(\d{4})", text)
+    res = "%s × %s" % m.groups() if m else "—"
+    aspect = aspect_ratio(int(m.group(1)), int(m.group(2))) if m else "—"
+    label = re.sub(r"[\s:(]*\d{4}\s*x\s*\d{4}.*$", "", name).strip(" ,:(") or name
+    label = re.sub(r",\s*PAL only$", "", label)                          # said in the notes
+    if "no remux" in low or "file headers" in low:
+        remux = "No"
+    elif "remux" in low:
+        remux = "Yes"
+    else:
+        remux = "—"
+    notes = []
+    rate = re.search(r"(\d+) Mbps", text)
+    if rate:
+        notes.append(rate.group(0))
+    for phrase, note in (("pal", "PAL only"), ("no b pictures", "no B pictures"), ("no in-camera playback", "no in-camera playback"),
+                         ("anamorphic", "for 1.6x anamorphic" if "1.6x" in low else "anamorphic")):
+        if phrase in low or (phrase == "pal" and "pal" in name.lower()):
+            notes.append(note)
+    rec = re.search(r"Record ([^.]+)", text)
+    if rec:
+        notes.append("record " + rec.group(1))
+    return {"label": label, "res": res, "aspect": aspect, "remux": remux,
+            "focus": "Yes" if "focus frames" in low else "—",
+            "c3": "Yes" if "c3" in low else "—",
+            "experimental": "Yes" if is_experimental(a) else "No",
+            "notes": "; ".join(dict.fromkeys(notes))}
 
 
 def action_group(a):
@@ -264,9 +432,26 @@ class Tooltip:
             self.tip = None
 
 
+# Colours of our own, as (light mode, dark mode): a true orange for EXPERIMENTAL (the system orange reads as yellow), and a slate grey
+# for headings. Picked once when the window opens; on macOS by the appearance at that moment.
+THEMED = {"warn": ("#D9480F", "#FF8A3D"), "heading": ("#5A6B80", "#9AAABD")}
+
+
+def dark_mode(root):
+    """macOS in dark mode (Tk 8.6.10 and later can tell); False elsewhere or when it can't be told."""
+    if sys.platform != "darwin":
+        return False
+    try:
+        return bool(int(root.tk.call("::tk::unsupported::MacWindowStyle", "isdark", root._w)))
+    except (tk.TclError, ValueError):
+        return False
+
+
 def colours(root):
-    """The window's text colours: the system's own on macOS (Tk 8.6.10 and later), fixed ones elsewhere or on an older Tk."""
-    out = {}
+    """The window's text colours: the system's own on macOS (Tk 8.6.10 and later), fixed ones elsewhere or on an older Tk; THEMED
+    ones by light or dark mode."""
+    dark = dark_mode(root)
+    out = {key: pair[1 if dark else 0] for key, pair in THEMED.items()}
     for key, (system_name, fixed) in COLOURS.items():
         out[key] = fixed
         if sys.platform == "darwin":
@@ -321,10 +506,12 @@ class App:
         self.run_password = None                                          # the one handed to sudo for the run going on
         self.run_badpw = False
         root.title(o.get("title", "Open gate"))
-        root.geometry("1180x780")
+        root.geometry("1320x900")
         self.c = colours(root)
         self.build()
         self.measure_left()
+        root.update_idletasks()
+        root.minsize(self.bottom_bar.winfo_reqwidth(), 640)               # never so narrow that the bottom bar's items overlap
         self.restore()
         self.refresh()
         root.after(60, self.poll)
@@ -339,8 +526,12 @@ class App:
         ttk.Label(top, text=o.get("title", ""), font=("TkDefaultFont", 18, "bold")).pack(anchor="w")
         if o.get("subtitle"):
             ttk.Label(top, text=o["subtitle"], foreground=self.c["dim"]).pack(anchor="w")
-        body = ttk.PanedWindow(top, orient="horizontal")
-        body.pack(fill="both", expand=True, pady=(8, 0))
+        # Top: the open-gate table and the single mods. Below: settings on the left, the console on the right.
+        upper = ttk.Frame(top)                                            # fixed height: as tall as its tables
+        upper.pack(fill="x", pady=(8, 0))
+        body = ttk.PanedWindow(top, orient="horizontal")                  # only the settings/console divider moves
+        body.pack(fill="both", expand=True, pady=(6, 0))
+        self.build_tables(upper)
         left = ttk.Frame(body, width=500)
         right = ttk.Frame(body)
         body.add(left, weight=0)
@@ -373,29 +564,6 @@ class App:
         self.keychain = tk.BooleanVar(value=False)
         self.skip_yes = tk.BooleanVar(value=False)
         W = 450                                                           # wrap width of the pane's text
-
-        # Mods to apply: open gate states, single mods, and (folded away) the put-backs.
-        self.heading(inner, "Mods to apply")
-        self.action = tk.IntVar(value=0)
-        groups = {"open": [], "single": [], "putback": []}
-        for i, a in enumerate(o["actions"]):
-            groups[action_group(a)].append(i)
-        for key, title in (("open", "Open gate"), ("single", "Single mods")):
-            if groups[key]:
-                self.subheading(inner, title)
-                for i in groups[key]:
-                    self.action_row(inner, i)
-        if groups["putback"]:
-            self.putback_open = tk.BooleanVar(value=False)
-            self.putback_toggle = ttk.Checkbutton(inner, text="Show put-backs (undo one mod without a cold boot)", variable=self.putback_open,
-                                                  command=self.show_putbacks)
-            self.putback_toggle.pack(anchor="w", pady=(8, 0))
-            self.putback_frame = ttk.Frame(inner)
-            ttk.Label(self.putback_frame, text="A cold boot (battery out for 10 seconds) removes every mod at once; you only need these to undo "
-                                               "one without restarting.", foreground=self.c["dim"], wraplength=W).pack(anchor="w")
-            for i in groups["putback"]:
-                self.action_row(self.putback_frame, i)
-        self.action_text = ttk.Label(inner, text="", foreground=self.c["dim"], wraplength=W - 22, justify="left")   # under the picked mod
 
         # Recording settings: each kit choice as a drop-down.
         self.choice_vars = {}
@@ -484,14 +652,36 @@ class App:
                 ttk.Label(inner, text="• " + line, wraplength=W).pack(anchor="w")
         ttk.Frame(inner, height=12).pack()
 
-        buttons = ttk.Frame(right)
-        buttons.pack(fill="x")
-        self.b_apply = ttk.Button(buttons, text="Apply to camera", command=lambda: self.run(None))
+        # The command line on top, the console in a thin frame, the buttons along the bottom with Apply on its own at the right.
+        # "Console" level with "Recording settings" on the left, the command it would run to its right
+        header = ttk.Frame(right)
+        header.pack(side="top", fill="x", pady=(10, 2))
+        ttk.Label(header, text="Console", font=("TkDefaultFont", 12, "bold"), foreground=self.c["heading"]).pack(side="left", anchor="s")
+        self.cmdline = ttk.Label(header, text="", foreground=self.c["accent"], wraplength=640)
+        self.cmdline.pack(side="left", anchor="s", padx=(12, 0), pady=(0, 1))
+        header.bind("<Configure>", lambda e: self.cmdline.configure(wraplength=max(200, e.width - 110)))
+        # One bar along the bottom of the window: the copyright and About on the left, the run buttons on the right, Apply last.
+        buttons = ttk.Frame(self.root, padding=(10, 6, 10, 8))
+        buttons.pack(side="bottom", fill="x", before=top)
+        # Apply is the system's default button (the accent fill on macOS); same size and weight as the others.
+        self.b_apply = ttk.Button(buttons, text="Apply to camera", default="active", command=lambda: self.run(None))
         self.mode_buttons = [ttk.Button(buttons, text=m["name"], command=lambda m=m: self.run(m["args"])) for m in o.get("modes", [])]
         self.b_stop = ttk.Button(buttons, text="Stop waiting", command=self.stop)
         self.b_folder = ttk.Button(buttons, text="Sessions folder", command=self.open_folder)
-        for b in [self.b_apply] + self.mode_buttons + [self.b_stop, self.b_folder]:
-            b.pack(side="left", padx=(0, 6))
+        self.b_apply.pack(side="right", padx=(6, 0))
+        for b in reversed(self.mode_buttons + [self.b_stop, self.b_folder]):   # packed from the right: reversed keeps their order
+            b.pack(side="right", padx=(6, 0))
+        ttk.Label(buttons, text=about_lines(o)[1], foreground=self.c["dim"]).pack(side="left")
+        ttk.Button(buttons, text="About", command=self.about).pack(side="left", padx=(10, 0))
+        self.bottom_bar = buttons
+        # Above the buttons: how far the run has got, read from the script's own step lines.
+        status = ttk.Frame(self.root, padding=(10, 4, 10, 0))
+        status.pack(side="bottom", fill="x", before=top)
+        self.progress = StepProgress()
+        self.status_text = ttk.Label(status, text="", width=70, anchor="w")
+        self.status_text.pack(side="left")
+        self.progress_bar = ttk.Progressbar(status, orient="horizontal", mode="determinate", maximum=1, value=0)
+        self.progress_bar.pack(side="left", fill="x", expand=True, padx=(8, 0))
         tips = {"Self-test": "Runs the script's own offline checks. Nothing is sent to the camera.",
                 "Dry run": "Runs the whole plan on the simulated camera. Nothing is sent to the camera."}
         Tooltip(self.b_apply, "Confirms in a popup, then sends the picked mods to the camera over USB (memory only).")
@@ -499,20 +689,14 @@ class App:
             Tooltip(b, tips.get(m["name"], "Runs the script with %s. Nothing is sent to the camera." % " ".join(m["args"])))
         Tooltip(self.b_stop, "Stops the script while it waits for the camera, before anything is sent.")
         Tooltip(self.b_folder, "Opens the folder where each run saves its log and results.")
-        self.cmdline = ttk.Label(right, text="", foreground=self.c["accent"], wraplength=640)
-        self.cmdline.pack(anchor="w", pady=(6, 0))
-        logframe = ttk.Frame(right)
-        logframe.pack(fill="both", expand=True, pady=(6, 0))
+        logframe = tk.Frame(right, borderwidth=0, highlightthickness=1, highlightbackground=self.c["line"], highlightcolor=self.c["line"])
+        logframe.pack(side="top", fill="both", expand=True, pady=(6, 0))
         logbar = ttk.Scrollbar(logframe, orient="vertical")
-        self.log = tk.Text(logframe, font=("Courier", 9), wrap="none", height=40, undo=False, borderwidth=0, highlightthickness=0,
+        self.log = tk.Text(logframe, font=("Courier", 9), wrap="none", height=20, undo=False, borderwidth=0, highlightthickness=0,
                            padx=6, pady=4, yscrollcommand=logbar.set)
         logbar.configure(command=self.log.yview)
         logbar.pack(side="right", fill="y")
         self.log.pack(side="left", fill="both", expand=True)
-        foot = ttk.Frame(self.root, padding=(10, 0, 10, 6))
-        foot.pack(side="bottom", fill="x")
-        ttk.Label(foot, text=about_lines(o)[1], foreground=self.c["dim"]).pack(side="left")
-        ttk.Button(foot, text="About", command=self.about).pack(side="right")
 
     def experimental_picks(self, action, choices, boxes):
         """The names of the picked mods whose own text says they have not run on this camera, for the Apply popup."""
@@ -537,7 +721,7 @@ class App:
                 walk(ch)
         walk(self.left_canvas)
         self.root.update_idletasks()
-        rows = [row for _p, row in self.action_rows.values()] + list(getattr(self, "box_rows", {}).values())
+        rows = list(getattr(self, "box_rows", {}).values())
         self.left_min = max([r.winfo_reqwidth() + 22 for r in rows] + [300])
 
     def left_resized(self, width):
@@ -562,23 +746,121 @@ class App:
         lab.bind("<Button-1>", lambda _e: on_click())
         Tooltip(lab, "Not yet run on this camera (built and emulated only), as its description says. Report what happens.")
 
-    def action_row(self, parent, i):
-        a = self.o["actions"][i]
-        row = ttk.Frame(parent)
-        row.pack(anchor="w", pady=(2, 0))
-        self.action_rows = getattr(self, "action_rows", {})
-        self.action_rows[i] = (parent, row)
-        b = ttk.Radiobutton(row, text=a["name"], value=i, variable=self.action, command=self.refresh)
-        b.pack(side="left")
-        self.widgets.append(b)
-        if is_experimental(a):
-            self.badge(row, lambda: (self.action.set(i), self.refresh()))
+    def build_tables(self, upper):
+        """The open-gate states as a table (facts read from each one's description), the single mods beside it with the put-backs
+        folded under them, and the picked one's description underneath. Picking a row in either picks that mod."""
+        o = self.o
+        self.action = tk.IntVar(value=0)
+        groups = {"open": [], "single": [], "putback": []}
+        for i, a in enumerate(o["actions"]):
+            groups[action_group(a)].append(i)
+        upper.columnconfigure(0, weight=4)
+        upper.columnconfigure(1, weight=1)
+        rows = max(len(groups["open"]), len(groups["single"]) + 1, 4)
+        ttk.Label(upper, text="Open gate", font=("TkDefaultFont", 12, "bold"), foreground=self.c["heading"]).grid(row=0, column=0, sticky="w")
+        ttk.Label(upper, text="Single mods", font=("TkDefaultFont", 12, "bold"), foreground=self.c["heading"]
+                  ).grid(row=0, column=1, sticky="w", padx=(12, 0))
 
-    def show_putbacks(self):
-        if self.putback_open.get():
-            self.putback_frame.pack(after=self.putback_toggle, anchor="w", padx=(22, 0))   # straight under the box
+        facts = {i: state_facts(o["actions"][i]) for i in groups["open"]}
+        cols = table_columns(list(facts.values()))
+        table = ttk.Treeview(upper, columns=[c for c, _h, _w in cols], show="tree headings", selectmode="browse", height=rows)
+        table.heading("#0", text="State", anchor="w")
+        table.column("#0", width=150, minwidth=120, stretch=False)
+        for c, head, width in cols:
+            table.heading(c, text=head, anchor="w" if c == "notes" else "center")
+            table.column(c, width=width, minwidth=50, stretch=(c == "notes"), anchor="w" if c == "notes" else "center")
+        for i in groups["open"]:
+            f = facts[i]
+            table.insert("", "end", iid=str(i), text=f["label"], values=[f[c] for c, _h, _w in cols],
+                         tags=("experimental",) if f["experimental"] == "Yes" else ())
+        table.grid(row=1, column=0, sticky="nsew")
+        self.table, self.table_notes = table, {str(i): f["notes"] for i, f in facts.items()}
+        self.table_font = tkfont.nametofont("TkDefaultFont")
+        # The State column as wide as its longest name (plus the tree's indent), not a fixed width
+        table.column("#0", width=max(self.table_font.measure(f["label"]) for f in facts.values()) + 34 if facts else 120, minwidth=60)
+        for event in ("<Configure>", "<ButtonRelease-1>"):                # resized, or a column edge dragged
+            table.bind(event, lambda _e: self.root.after_idle(self.fit_notes), add="+")
+
+        modsframe = ttk.Frame(upper)
+        modsframe.columnconfigure(0, weight=1)
+        modsframe.rowconfigure(0, weight=1)
+        mods = ttk.Treeview(modsframe, columns=["experimental"], show="tree headings", selectmode="browse", height=rows)
+        modsbar = ttk.Scrollbar(modsframe, orient="vertical", command=mods.yview)
+        mods.configure(yscrollcommand=lambda first, last: self.scrollbar_if_needed(modsbar, first, last))
+        mods.heading("#0", text="Mod", anchor="w")
+        mods.column("#0", width=300, minwidth=160, stretch=True)
+        mods.heading("experimental", text="Experimental")
+        mods.column("experimental", width=95, minwidth=60, stretch=False, anchor="center")
+        for i in groups["single"]:
+            a = o["actions"][i]
+            mods.insert("", "end", iid=str(i), text=a["name"], values=["Yes" if is_experimental(a) else "No"],
+                        tags=("experimental",) if is_experimental(a) else ())
+        if groups["putback"]:
+            mods.insert("", "end", iid="putbacks", text="Put-backs (undo one mod)", values=[""], open=False)
+            for i in groups["putback"]:
+                a = o["actions"][i]
+                mods.insert("putbacks", "end", iid=str(i), text=a["name"], values=["Yes" if is_experimental(a) else "No"])
+        mods.grid(row=0, column=0, sticky="nsew")
+        modsbar.grid(row=0, column=1, sticky="ns")
+        modsbar.grid_remove()                                             # shown only while the list is longer than its box
+        modsframe.grid(row=1, column=1, sticky="nsew", padx=(12, 0))
+
+        self.trees = (table, mods)
+        for tree in self.trees:
+            tree.tag_configure("experimental", foreground=self.c["warn"])
+            tree.bind("<<TreeviewSelect>>", lambda _e, tree=tree: self.tree_picked(tree))
+        # The picked mod's description: a fixed three-line box (a label would grow past the top pane and be cut off)
+        try:
+            bg = ttk.Style().lookup("TFrame", "background") or None
+        except tk.TclError:
+            bg = None
+        self.action_text = tk.Text(upper, height=3, wrap="word", borderwidth=0, highlightthickness=0, cursor="arrow",
+                                   foreground=self.c["dim"], font="TkDefaultFont", takefocus=0)
+        if bg:
+            self.action_text.configure(background=bg)
+        self.action_text.grid(row=2, column=0, columnspan=2, sticky="ew", pady=(6, 4))
+
+    @staticmethod
+    def scrollbar_if_needed(bar, first, last):
+        """A list's scrollbar: shown while not all of the list fits, hidden when it does."""
+        if float(first) <= 0.0 and float(last) >= 1.0:
+            bar.grid_remove()
         else:
-            self.putback_frame.pack_forget()
+            bar.grid()
+        bar.set(first, last)
+
+    def fit_notes(self):
+        """Each note cut to the Notes column's width with an ellipsis; the full text is in the description under the table."""
+        width = int(self.table.column("notes", "width")) - 14
+        for iid, note in self.table_notes.items():
+            self.table.set(iid, "notes", ellipsize(note, width, self.table_font.measure))
+
+    def tree_picked(self, tree):
+        """A row clicked in the table or the mod list: that mod is picked. The put-backs heading, or a click while a run is going on,
+        puts the selection back on the picked mod."""
+        sel = tree.selection()
+        if not sel:
+            return
+        if self.busy or not sel[0].isdigit():
+            self.sync_trees()
+            return
+        if int(sel[0]) != self.action.get():
+            self.action.set(int(sel[0]))
+            self.refresh()
+
+    def sync_trees(self):
+        """The picked mod is the one row selected, in whichever list holds it (its put-backs heading opened); the other list has none."""
+        cur = str(self.action.get())
+        for tree in self.trees:
+            if tree.exists(cur):
+                parent = tree.parent(cur)
+                if parent:
+                    tree.item(parent, open=True)
+                if tuple(tree.selection()) != (cur,):
+                    tree.selection_set(cur)
+                tree.see(cur)
+            elif tree.selection():
+                tree.selection_remove(*tree.selection())
 
     def scroll_left(self, event):
         """Wheel and trackpad over the left pane, wherever the pointer is in it (a box, a label, the canvas itself). Over the log the
@@ -600,7 +882,7 @@ class App:
         messagebox.showinfo("About", "\n\n".join(about_lines(self.o)), parent=self.root)
 
     def heading(self, parent, text):
-        ttk.Label(parent, text=text, font=("TkDefaultFont", 12, "bold"), foreground=self.c["accent"]).pack(anchor="w", pady=(10, 2))
+        ttk.Label(parent, text=text, font=("TkDefaultFont", 12, "bold"), foreground=self.c["heading"]).pack(anchor="w", pady=(10, 2))
 
     def picks(self):
         return (self.action.get(), {k: v.get() for k, v in self.choice_vars.items()}, {k: v.get() for k, v in self.box_vars.items()},
@@ -618,10 +900,7 @@ class App:
         for name, on in boxes.items():
             self.box_vars[name].set(on)
         self.extra.set(extra)
-        self.firmware.set(firmware)
-        if action_group(self.o["actions"][action]) == "putback":           # a put-back was picked last time: show it
-            self.putback_open.set(True)
-            self.show_putbacks()
+        self.firmware.set(firmware)                                       # refresh() selects the row (opening the put-backs if needed)
 
     def save(self):
         """Your picks, written when they change. Never the password. A failure is reported once and the window goes on."""
@@ -656,9 +935,16 @@ class App:
     def refresh(self):
         self.save()
         a = self.o["actions"][self.action.get()]
-        self.action_text.configure(text=a.get("text", ""))
-        parent, row = self.action_rows[self.action.get()]
-        self.action_text.pack(in_=parent, after=row, anchor="w", padx=(22, 0), pady=(0, 4))
+        text = "%s: %s" % (a["name"], a.get("text", ""))
+        if action_group(a) == "putback":
+            text += ("\n\nA cold boot (battery out for 10 seconds) removes the other mods at once. Noise reduction off is the exception: "
+                     "the camera saves the temporal switch (reported in kit 2.4), so put it back here, then do the saving sequence (%s)."
+                     % NR_SAVING_SEQUENCE)
+        self.action_text.configure(state="normal")
+        self.action_text.delete("1.0", "end")
+        self.action_text.insert("1.0", text)
+        self.action_text.configure(state="disabled")
+        self.sync_trees()
         for name, lab in self.box_texts.items():                         # a ticked add-on shows what it does
             if self.box_vars[name].get():
                 lab.pack(anchor="w", padx=(22, 0), after=self.box_rows[name])
@@ -680,6 +966,18 @@ class App:
 
     # ---------------------------------------------------------------- the log
 
+    def show_progress(self):
+        p = self.progress
+        text = p.status()
+        if len(text) > 110:
+            text = text[:109] + "\u2026"
+        colour = {"stopped": self.c["error"], "done": self.c["accent"]}.get(p.state, "")
+        if self.status_text.cget("text") != text:
+            self.status_text.configure(text=text, foreground=colour)
+        maximum, value = max(p.total, 1), p.done                          # still until the first real step: no animation
+        if (float(self.progress_bar.cget("maximum")), float(self.progress_bar.cget("value"))) != (maximum, value):
+            self.progress_bar.configure(maximum=maximum, value=value)
+
     def say(self, line):
         self.write_log([line])
 
@@ -699,6 +997,7 @@ class App:
                 kind, *rest = self.q.get_nowait()
                 if kind == "log":
                     batch.append(rest[0])
+                    self.progress.feed(rest[0])
                     continue
                 if batch:
                     self.write_log(batch)
@@ -707,6 +1006,7 @@ class App:
                     self.answer(rest[0])
                 elif kind == "done":
                     self.say("(finished, exit code %s)" % rest[0])
+                    self.progress.finish(rest[0])
                     if self.run_password is not None and not self.run_badpw:  # sudo took it: keep it for the next apply
                         self.password = self.run_password
                         if self.keychain.get() and keychain_get(self.o) != self.password and keychain_set(self.o, self.password):
@@ -724,6 +1024,7 @@ class App:
             pass
         if batch:
             self.write_log(batch)
+        self.show_progress()
         self.root.after(60, self.poll)
 
     # ---------------------------------------------------------------- the work process
@@ -748,9 +1049,11 @@ class App:
                     "This is the only confirmation: OK starts sending to the camera once the script's own checks pass.")
             risky = self.experimental_picks(action, choices, boxes)
             warn = ("EXPERIMENTAL, not yet run on this camera:\n" + "\n".join("• " + x for x in risky) + "\n\n") if risky else ""
+            nr = nr_note(args)
+            warn += (nr + "\n\n") if nr else ""
             if not messagebox.askokcancel(self.o.get("title", "Apply"), "%s\n\n%s%s %s\n\n%s\n\n%s"
                                           % (a["name"], warn, Path(self.o["apply"]).name, " ".join(args), notes, last),
-                                          icon="warning" if risky else "question", parent=self.root):
+                                          icon="warning" if risky or nr else "question", parent=self.root):
                 return
         cmd = child_command(self.desk, self.o, args)
         password = None
@@ -790,6 +1093,7 @@ class App:
                 pass
         self.child = child
         self.busy = True
+        self.progress.start()
         self.refresh()
 
         def read():
