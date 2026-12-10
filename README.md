@@ -5,7 +5,7 @@
 
   [![Discord Server](https://discord.com/api/guilds/1572476739429597224/widget.png?style=banner2)](https://discord.gg/UTGXc3cae)
 <br />
-<p>For the Sony A7 IV on firmware 6.02. Writes <b>temporary settings</b> into the camera's memory <b>only</b>; a cold boot (battery out for a few seconds) returns it to stock.</p>
+<p>For the Sony A7 IV on firmware 6.02. Writes <b>temporary settings</b> into the camera's memory <b>only</b>; a cold boot (battery out for a few seconds) returns it to stock, except noise reduction off: kit 2.4 reports that the camera saves that switch, so it needs its put-back (see Noise reduction below).</p>
 
 <p>This may also return to stock if you turn the camerra off for more than a few seconds without pulling the battery. If you want to record open gate out in the field, use the Android version to setup the camera before you shoot</p>
 
@@ -75,7 +75,8 @@ macos/open_gate_4k.command and macos/open_gate_5.7k.command: the same two, on a 
 
 
 <h3>Noise reduction off (optional)</h3>
-<p>The scripts ask "Type OFF to switch it off, or press Enter to keep it": typing OFF switches the camera's own movie noise reduction off (temporal and spatial), with two more steps at the end. Expect more, finer grain and no smudging of fine detail, most visible at high ISO (at ISO 12800 about 1.45x the noise in the shadows). Pressing Enter keeps the camera's noise reduction as before. On the command line, <em>--nr-off</em> or <em>--nr-on</em> answers the question in advance. In the Android app it is the "Noise reduction off" check box. Like everything else here it is temporary: a cold boot turns noise reduction back on. It also affects photos taken while it is applied.</p>
+<p>The scripts ask "Type OFF to switch it off, or press Enter to keep it": typing OFF switches the camera's own movie noise reduction off (temporal and spatial), with two more steps at the end. Expect more, finer grain and no smudging of fine detail, most visible at high ISO (at ISO 12800 about 1.45x the noise in the shadows). Pressing Enter keeps the camera's noise reduction as before. On the command line, <em>--nr-off</em> or <em>--nr-on</em> answers the question in advance. In the Android app it is the "Noise reduction off" check box. It also affects photos taken while it is applied.</p>
+<p><b>It is not undone by a cold boot.</b> Kit 2.4 (2026-12-10) reports that the camera saves the temporal switch in its settings store, so noise reduction stays off after the battery is taken out (earlier versions of this page said a cold boot turned it back on). To put it back: "nr_off_putback" (or <em>--nr-putback</em>, or Show put-backs &gt; Put back noise reduction in the desktop window), then the saving sequence: MOVIE live view, change one menu setting, take a still, then battery out for 10 seconds. Kit 2.4 adds "nr_restore_stock" for every switch at once once its script support is published. This has not been checked on a camera from this repository.</p>
 
 
 <h3>One step: everything in one USB connection</h3>

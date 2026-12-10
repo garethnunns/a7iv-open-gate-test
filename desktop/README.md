@@ -28,7 +28,8 @@ The window needs tkinter in that Python:
   it finish.
 - **Sessions folder** opens the folder where the apply saves its sessions.
 - **The left pane**: open-gate states and single mods are grouped, with the picked one's description under it. The put-backs are folded away under "Show put-backs", because a
-  cold boot removes every mod anyway. The recording settings are drop-downs. An add-on's description shows when you hover over it or
+  cold boot removes the other mods anyway. Noise reduction off is the exception: the camera saves it (reported in kit 2.4), so it needs
+  "Put back noise reduction" and then the saving sequence; the Apply popup says so whenever a run switches noise reduction off. The recording settings are drop-downs. An add-on's description shows when you hover over it or
   tick it. **EXPERIMENTAL** marks every mod whose own description says it has not run on this camera yet, and the Apply popup lists
   the experimental ones you picked.
 - Hover over a button for what it does.
