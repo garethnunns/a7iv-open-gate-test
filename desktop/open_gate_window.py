@@ -408,6 +408,8 @@ class App:
         self.c = colours(root)
         self.build()
         self.measure_left()
+        root.update_idletasks()
+        root.minsize(self.bottom_bar.winfo_reqwidth(), 640)               # never so narrow that the bottom bar's items overlap
         self.restore()
         self.refresh()
         root.after(60, self.poll)
@@ -549,20 +551,23 @@ class App:
         ttk.Frame(inner, height=12).pack()
 
         # The command line on top, the console in a thin frame, the buttons along the bottom with Apply on its own at the right.
+        self.heading(right, "Console")                                    # level with "Recording settings" on the left
         self.cmdline = ttk.Label(right, text="", foreground=self.c["accent"], wraplength=640)
         self.cmdline.pack(side="top", anchor="w")
-        buttons = ttk.Frame(right)
-        buttons.pack(side="bottom", fill="x", pady=(8, 0))
-        # Apply stands out: the system's default-button look (the accent fill on macOS), a bold label elsewhere.
-        style = ttk.Style()
-        style.configure("Apply.TButton", font=("TkDefaultFont", 13, "bold") if SYSTEM == "macos" else ("TkDefaultFont", 10, "bold"))
-        self.b_apply = ttk.Button(buttons, text="Apply to camera", style="Apply.TButton", default="active", command=lambda: self.run(None))
+        # One bar along the bottom of the window: the copyright and About on the left, the run buttons on the right, Apply last.
+        buttons = ttk.Frame(self.root, padding=(10, 6, 10, 8))
+        buttons.pack(side="bottom", fill="x", before=top)
+        # Apply is the system's default button (the accent fill on macOS); same size and weight as the others.
+        self.b_apply = ttk.Button(buttons, text="Apply to camera", default="active", command=lambda: self.run(None))
         self.mode_buttons = [ttk.Button(buttons, text=m["name"], command=lambda m=m: self.run(m["args"])) for m in o.get("modes", [])]
         self.b_stop = ttk.Button(buttons, text="Stop waiting", command=self.stop)
         self.b_folder = ttk.Button(buttons, text="Sessions folder", command=self.open_folder)
-        self.b_apply.pack(side="right")
-        for b in self.mode_buttons + [self.b_stop, self.b_folder]:
-            b.pack(side="left", padx=(0, 6))
+        self.b_apply.pack(side="right", padx=(6, 0))
+        for b in reversed(self.mode_buttons + [self.b_stop, self.b_folder]):   # packed from the right: reversed keeps their order
+            b.pack(side="right", padx=(6, 0))
+        ttk.Label(buttons, text=about_lines(o)[1], foreground=self.c["dim"]).pack(side="left")
+        ttk.Button(buttons, text="About", command=self.about).pack(side="left", padx=(10, 0))
+        self.bottom_bar = buttons
         tips = {"Self-test": "Runs the script's own offline checks. Nothing is sent to the camera.",
                 "Dry run": "Runs the whole plan on the simulated camera. Nothing is sent to the camera."}
         Tooltip(self.b_apply, "Confirms in a popup, then sends the picked mods to the camera over USB (memory only).")
@@ -578,10 +583,6 @@ class App:
         logbar.configure(command=self.log.yview)
         logbar.pack(side="right", fill="y")
         self.log.pack(side="left", fill="both", expand=True)
-        foot = ttk.Frame(self.root, padding=(10, 0, 10, 6))
-        foot.pack(side="bottom", fill="x")
-        ttk.Label(foot, text=about_lines(o)[1], foreground=self.c["dim"]).pack(side="left")
-        ttk.Button(foot, text="About", command=self.about).pack(side="right")
 
     def experimental_picks(self, action, choices, boxes):
         """The names of the picked mods whose own text says they have not run on this camera, for the Apply popup."""
