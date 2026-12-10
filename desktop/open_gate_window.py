@@ -694,8 +694,9 @@ class App:
         logframe = tk.Frame(right, borderwidth=0, highlightthickness=1, highlightbackground=self.c["line"], highlightcolor=self.c["line"])
         logframe.pack(side="top", fill="both", expand=True, pady=(6, 0))
         logbar = ttk.Scrollbar(logframe, orient="vertical")
-        self.log = tk.Text(logframe, font=("Courier", 9), wrap="none", height=20, undo=False, borderwidth=0, highlightthickness=0,
+        self.log = tk.Text(logframe, font=("Courier", 9), wrap="word", height=20, undo=False, borderwidth=0, highlightthickness=0,
                            padx=6, pady=4, yscrollcommand=logbar.set)
+        self.log.tag_configure("line", lmargin2=tkfont.Font(font=self.log["font"]).measure("    "))   # wrapped lines indented
         logbar.configure(command=self.log.yview)
         logbar.pack(side="right", fill="y")
         self.log.pack(side="left", fill="both", expand=True)
@@ -985,7 +986,7 @@ class App:
 
     def write_log(self, lines):
         """One insert for a batch of lines, then the box cut to its newest LOG_LINES lines."""
-        self.log.insert("end", "\n".join(lines) + "\n")
+        self.log.insert("end", "\n".join(lines) + "\n", "line")
         n = int(self.log.index("end-1c").split(".")[0])
         if n > LOG_LINES + 500:
             self.log.delete("1.0", "%d.0" % (n - LOG_LINES))
