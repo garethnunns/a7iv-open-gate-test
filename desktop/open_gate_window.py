@@ -245,9 +245,17 @@ class Tooltip:
         x, y = self.widget.winfo_rootx() + 20, self.widget.winfo_rooty() + self.widget.winfo_height() + 4
         self.tip = tk.Toplevel(self.widget)
         self.tip.wm_overrideredirect(True)
+        if sys.platform == "darwin":
+            # The system's own help-tag window: square, thin border, no focus taken (as IDLE does)
+            try:
+                self.tip.tk.call("::tk::unsupported::MacWindowStyle", "style", self.tip._w, "help", "noActivates")
+            except tk.TclError:
+                pass
+            frame = ttk.Frame(self.tip, padding=(6, 3))
+        else:
+            frame = ttk.Frame(self.tip, padding=(6, 3), relief="solid", borderwidth=1)
         self.tip.wm_geometry("+%d+%d" % (x, y))
-        frame = ttk.Frame(self.tip, padding=8, relief="solid", borderwidth=1)
-        frame.pack()
+        frame.pack(fill="both", expand=True)
         ttk.Label(frame, text=self.text, wraplength=self.wrap, justify="left").pack()
 
     def hide(self, _e=None):
