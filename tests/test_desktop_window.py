@@ -47,6 +47,26 @@ class FirmwareTests(unittest.TestCase):
 
 
 @unittest.skipIf(w is None, "this Python has no tkinter")
+class StateTableTests(unittest.TestCase):
+    def facts(self, name):
+        return w.state_facts(next(a for a in OPTIONS["actions"] if a["name"] == name))
+
+    def test_4k_row(self):
+        f = self.facts("4K open gate (3840 x 2560)")
+        self.assertEqual((f["label"], f["res"], f["remux"], f["focus"], f["c3"], f["experimental"]),
+                         ("4K open gate", "3840 × 2560", "No", "Yes", "Yes", "No"))
+
+    def test_untested_states_are_marked(self):
+        self.assertEqual(self.facts("6.9K open gate (6912 x 2880, 2.4:1, squeezed vertically)")["experimental"], "Yes")
+        pal = self.facts("Beyond 5.7K, PAL only: 6528 x 4288")
+        self.assertEqual((pal["label"], pal["experimental"]), ("Beyond 5.7K", "Yes"))
+        self.assertIn("PAL only", pal["notes"])
+
+    def test_unsaid_facts_are_a_dash_not_a_guess(self):
+        f = w.state_facts({"name": "Some state", "text": "", "args": []})
+        self.assertEqual((f["res"], f["remux"], f["focus"], f["c3"], f["notes"]), ("—",) * 4 + ("",))
+
+
 class NoiseReductionNoteTests(unittest.TestCase):
     def test_note_for_every_saved_switch_off(self):
         for args in (["--nr-off"], ["--nrv-off"], ["--nr-off-only"], ["--nr-off", "--lim28-off"], ["--nrc-off"]):

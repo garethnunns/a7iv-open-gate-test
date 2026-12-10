@@ -238,6 +238,42 @@ def is_experimental(item):
     return bool(EXPERIMENTAL.search("%s %s" % (item.get("name", ""), item.get("text", ""))))
 
 
+def state_facts(a):
+    """One row of the open-gate table, read from the state's name and description in kit_options.json (the kit has no fields for
+    these, so they are found in its own wording; anything the text doesn't say shows as a dash, never a guess)."""
+    name, text = a.get("name", ""), a.get("text", "")
+    low = text.lower()
+    m = re.search(r"(\d{4})\s*x\s*(\d{4})", name) or re.search(r"(\d{4})\s*x\s*(\d{4})", text)
+    res = "%s × %s" % m.groups() if m else "—"
+    label = re.sub(r"[\s:(]*\d{4}\s*x\s*\d{4}.*$", "", name).strip(" ,:(") or name
+    label = re.sub(r",\s*PAL only$", "", label)                          # said in the notes
+    if "no remux" in low or "file headers" in low:
+        remux = "No"
+    elif "remux" in low:
+        remux = "Yes"
+    else:
+        remux = "—"
+    notes = []
+    aspect = re.search(r"\((\d+(?:\.\d+)?:1)\)", text)
+    if aspect:
+        notes.append(aspect.group(1))
+    rate = re.search(r"(\d+) Mbps", text)
+    if rate:
+        notes.append(rate.group(0))
+    for phrase, note in (("pal", "PAL only"), ("no b pictures", "no B pictures"), ("no in-camera playback", "no in-camera playback"),
+                         ("anamorphic", "for 1.6x anamorphic" if "1.6x" in low else "anamorphic")):
+        if phrase in low or (phrase == "pal" and "pal" in name.lower()):
+            notes.append(note)
+    rec = re.search(r"Record ([^.]+)", text)
+    if rec:
+        notes.append("record " + rec.group(1))
+    return {"label": label, "res": res, "remux": remux,
+            "focus": "Yes" if "focus frames" in low else "—",
+            "c3": "Yes" if "c3" in low else "—",
+            "experimental": "Yes" if is_experimental(a) else "No",
+            "notes": "; ".join(dict.fromkeys(notes))}
+
+
 def action_group(a):
     """open: an open-gate state; single: one mod on its own (--*-only); putback: undoes one (--*-putback)."""
     if any(t.endswith("-putback") for t in a["args"]):
@@ -338,7 +374,7 @@ class App:
         self.run_password = None                                          # the one handed to sudo for the run going on
         self.run_badpw = False
         root.title(o.get("title", "Open gate"))
-        root.geometry("1180x780")
+        root.geometry("1320x900")
         self.c = colours(root)
         self.build()
         self.measure_left()
@@ -356,8 +392,14 @@ class App:
         ttk.Label(top, text=o.get("title", ""), font=("TkDefaultFont", 18, "bold")).pack(anchor="w")
         if o.get("subtitle"):
             ttk.Label(top, text=o["subtitle"], foreground=self.c["dim"]).pack(anchor="w")
-        body = ttk.PanedWindow(top, orient="horizontal")
-        body.pack(fill="both", expand=True, pady=(8, 0))
+        # Top: the open-gate table and the single mods. Below: settings on the left, the console on the right.
+        main = ttk.PanedWindow(top, orient="vertical")
+        main.pack(fill="both", expand=True, pady=(8, 0))
+        upper = ttk.Frame(main)
+        body = ttk.PanedWindow(main, orient="horizontal")
+        main.add(upper, weight=0)
+        main.add(body, weight=1)
+        self.build_tables(upper)
         left = ttk.Frame(body, width=500)
         right = ttk.Frame(body)
         body.add(left, weight=0)
@@ -390,31 +432,6 @@ class App:
         self.keychain = tk.BooleanVar(value=False)
         self.skip_yes = tk.BooleanVar(value=False)
         W = 450                                                           # wrap width of the pane's text
-
-        # Mods to apply: open gate states, single mods, and (folded away) the put-backs.
-        self.heading(inner, "Mods to apply")
-        self.action = tk.IntVar(value=0)
-        groups = {"open": [], "single": [], "putback": []}
-        for i, a in enumerate(o["actions"]):
-            groups[action_group(a)].append(i)
-        for key, title in (("open", "Open gate"), ("single", "Single mods")):
-            if groups[key]:
-                self.subheading(inner, title)
-                for i in groups[key]:
-                    self.action_row(inner, i)
-        if groups["putback"]:
-            self.putback_open = tk.BooleanVar(value=False)
-            self.putback_toggle = ttk.Checkbutton(inner, text="Show put-backs (undo one mod; noise reduction needs one)", variable=self.putback_open,
-                                                  command=self.show_putbacks)
-            self.putback_toggle.pack(anchor="w", pady=(8, 0))
-            self.putback_frame = ttk.Frame(inner)
-            ttk.Label(self.putback_frame, text="A cold boot (battery out for 10 seconds) removes the other mods at once. Noise reduction "
-                                               "off is the exception: the camera saves the temporal switch (reported in kit 2.4), so put it "
-                                               "back here, then do the saving sequence (%s)." % NR_SAVING_SEQUENCE,
-                      foreground=self.c["dim"], wraplength=W).pack(anchor="w")
-            for i in groups["putback"]:
-                self.action_row(self.putback_frame, i)
-        self.action_text = ttk.Label(inner, text="", foreground=self.c["dim"], wraplength=W - 22, justify="left")   # under the picked mod
 
         # Recording settings: each kit choice as a drop-down.
         self.choice_vars = {}
@@ -523,7 +540,7 @@ class App:
         logframe = ttk.Frame(right)
         logframe.pack(fill="both", expand=True, pady=(6, 0))
         logbar = ttk.Scrollbar(logframe, orient="vertical")
-        self.log = tk.Text(logframe, font=("Courier", 9), wrap="none", height=40, undo=False, borderwidth=0, highlightthickness=0,
+        self.log = tk.Text(logframe, font=("Courier", 9), wrap="none", height=20, undo=False, borderwidth=0, highlightthickness=0,
                            padx=6, pady=4, yscrollcommand=logbar.set)
         logbar.configure(command=self.log.yview)
         logbar.pack(side="right", fill="y")
@@ -556,7 +573,7 @@ class App:
                 walk(ch)
         walk(self.left_canvas)
         self.root.update_idletasks()
-        rows = [row for _p, row in self.action_rows.values()] + list(getattr(self, "box_rows", {}).values())
+        rows = list(getattr(self, "box_rows", {}).values())
         self.left_min = max([r.winfo_reqwidth() + 22 for r in rows] + [300])
 
     def left_resized(self, width):
@@ -581,23 +598,92 @@ class App:
         lab.bind("<Button-1>", lambda _e: on_click())
         Tooltip(lab, "Not yet run on this camera (built and emulated only), as its description says. Report what happens.")
 
-    def action_row(self, parent, i):
-        a = self.o["actions"][i]
-        row = ttk.Frame(parent)
-        row.pack(anchor="w", pady=(2, 0))
-        self.action_rows = getattr(self, "action_rows", {})
-        self.action_rows[i] = (parent, row)
-        b = ttk.Radiobutton(row, text=a["name"], value=i, variable=self.action, command=self.refresh)
-        b.pack(side="left")
-        self.widgets.append(b)
-        if is_experimental(a):
-            self.badge(row, lambda: (self.action.set(i), self.refresh()))
+    def build_tables(self, upper):
+        """The open-gate states as a table (facts read from each one's description), the single mods beside it with the put-backs
+        folded under them, and the picked one's description underneath. Picking a row in either picks that mod."""
+        o = self.o
+        self.action = tk.IntVar(value=0)
+        groups = {"open": [], "single": [], "putback": []}
+        for i, a in enumerate(o["actions"]):
+            groups[action_group(a)].append(i)
+        upper.columnconfigure(0, weight=3)
+        upper.columnconfigure(1, weight=1)
+        rows = max(len(groups["open"]), len(groups["single"]) + 1, 4)
+        ttk.Label(upper, text="Open gate", font=("TkDefaultFont", 12, "bold"), foreground=self.c["accent"]).grid(row=0, column=0, sticky="w")
+        ttk.Label(upper, text="Single mods", font=("TkDefaultFont", 12, "bold"), foreground=self.c["accent"]
+                  ).grid(row=0, column=1, sticky="w", padx=(12, 0))
 
-    def show_putbacks(self):
-        if self.putback_open.get():
-            self.putback_frame.pack(after=self.putback_toggle, anchor="w", padx=(22, 0))   # straight under the box
-        else:
-            self.putback_frame.pack_forget()
+        cols = (("res", "Resolution", 110), ("remux", "Remux", 60), ("focus", "Focus frames", 95), ("c3", "C3 de-squeeze", 105),
+                ("experimental", "Experimental", 95), ("notes", "Notes", 280))
+        table = ttk.Treeview(upper, columns=[c for c, _h, _w in cols], show="tree headings", selectmode="browse", height=rows)
+        table.heading("#0", text="State", anchor="w")
+        table.column("#0", width=150, minwidth=120, stretch=False)
+        for c, head, width in cols:
+            table.heading(c, text=head, anchor="w" if c == "notes" else "center")
+            table.column(c, width=width, minwidth=50, stretch=(c == "notes"), anchor="w" if c == "notes" else "center")
+        for i in groups["open"]:
+            f = state_facts(o["actions"][i])
+            table.insert("", "end", iid=str(i), text=f["label"], values=[f[c] for c, _h, _w in cols],
+                         tags=("experimental",) if f["experimental"] == "Yes" else ())
+        table.grid(row=1, column=0, sticky="nsew")
+
+        mods = ttk.Treeview(upper, columns=["experimental"], show="tree headings", selectmode="browse", height=rows)
+        mods.heading("#0", text="Mod", anchor="w")
+        mods.column("#0", width=300, minwidth=160, stretch=True)
+        mods.heading("experimental", text="Experimental")
+        mods.column("experimental", width=95, minwidth=60, stretch=False, anchor="center")
+        for i in groups["single"]:
+            a = o["actions"][i]
+            mods.insert("", "end", iid=str(i), text=a["name"], values=["Yes" if is_experimental(a) else "No"],
+                        tags=("experimental",) if is_experimental(a) else ())
+        if groups["putback"]:
+            mods.insert("", "end", iid="putbacks", text="Put-backs (undo one mod)", values=[""], open=False)
+            for i in groups["putback"]:
+                a = o["actions"][i]
+                mods.insert("putbacks", "end", iid=str(i), text=a["name"], values=["Yes" if is_experimental(a) else "No"])
+        mods.grid(row=1, column=1, sticky="nsew", padx=(12, 0))
+
+        self.trees = (table, mods)
+        for tree in self.trees:
+            tree.tag_configure("experimental", foreground=self.c["warn"])
+            tree.bind("<<TreeviewSelect>>", lambda _e, tree=tree: self.tree_picked(tree))
+        # The picked mod's description: a fixed three-line box (a label would grow past the top pane and be cut off)
+        try:
+            bg = ttk.Style().lookup("TFrame", "background") or None
+        except tk.TclError:
+            bg = None
+        self.action_text = tk.Text(upper, height=3, wrap="word", borderwidth=0, highlightthickness=0, cursor="arrow",
+                                   foreground=self.c["dim"], font="TkDefaultFont", takefocus=0)
+        if bg:
+            self.action_text.configure(background=bg)
+        self.action_text.grid(row=2, column=0, columnspan=2, sticky="ew", pady=(6, 4))
+
+    def tree_picked(self, tree):
+        """A row clicked in the table or the mod list: that mod is picked. The put-backs heading, or a click while a run is going on,
+        puts the selection back on the picked mod."""
+        sel = tree.selection()
+        if not sel:
+            return
+        if self.busy or not sel[0].isdigit():
+            self.sync_trees()
+            return
+        if int(sel[0]) != self.action.get():
+            self.action.set(int(sel[0]))
+            self.refresh()
+
+    def sync_trees(self):
+        """The picked mod is the one row selected, in whichever list holds it (its put-backs heading opened); the other list has none."""
+        cur = str(self.action.get())
+        for tree in self.trees:
+            if tree.exists(cur):
+                parent = tree.parent(cur)
+                if parent:
+                    tree.item(parent, open=True)
+                if tuple(tree.selection()) != (cur,):
+                    tree.selection_set(cur)
+                tree.see(cur)
+            elif tree.selection():
+                tree.selection_remove(*tree.selection())
 
     def scroll_left(self, event):
         """Wheel and trackpad over the left pane, wherever the pointer is in it (a box, a label, the canvas itself). Over the log the
@@ -637,10 +723,7 @@ class App:
         for name, on in boxes.items():
             self.box_vars[name].set(on)
         self.extra.set(extra)
-        self.firmware.set(firmware)
-        if action_group(self.o["actions"][action]) == "putback":           # a put-back was picked last time: show it
-            self.putback_open.set(True)
-            self.show_putbacks()
+        self.firmware.set(firmware)                                       # refresh() selects the row (opening the put-backs if needed)
 
     def save(self):
         """Your picks, written when they change. Never the password. A failure is reported once and the window goes on."""
@@ -675,9 +758,16 @@ class App:
     def refresh(self):
         self.save()
         a = self.o["actions"][self.action.get()]
-        self.action_text.configure(text=a.get("text", ""))
-        parent, row = self.action_rows[self.action.get()]
-        self.action_text.pack(in_=parent, after=row, anchor="w", padx=(22, 0), pady=(0, 4))
+        text = "%s: %s" % (a["name"], a.get("text", ""))
+        if action_group(a) == "putback":
+            text += ("\n\nA cold boot (battery out for 10 seconds) removes the other mods at once. Noise reduction off is the exception: "
+                     "the camera saves the temporal switch (reported in kit 2.4), so put it back here, then do the saving sequence (%s)."
+                     % NR_SAVING_SEQUENCE)
+        self.action_text.configure(state="normal")
+        self.action_text.delete("1.0", "end")
+        self.action_text.insert("1.0", text)
+        self.action_text.configure(state="disabled")
+        self.sync_trees()
         for name, lab in self.box_texts.items():                         # a ticked add-on shows what it does
             if self.box_vars[name].get():
                 lab.pack(anchor="w", padx=(22, 0), after=self.box_rows[name])
