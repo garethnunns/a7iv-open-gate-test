@@ -95,9 +95,11 @@ class StepProgressTests(unittest.TestCase):
             p.feed(line)
         return p
 
+    RULE = "=" * 78
+
     def test_live_session(self):
-        p = self.run_lines(["Step 1 of 9: ogsq_v3, the full-height picture", "Step 1 of 9: done",
-                            "Step 2 of 9: outsz2560_v1, the output size"])
+        p = self.run_lines([self.RULE, "Step 1 of 9: ogsq_v3, the full-height picture", "Step 1 of 9: done",
+                            "", self.RULE, "Step 2 of 9: outsz2560_v1, the output size"])
         self.assertEqual((p.total, p.done, p.current), (9, 1, 2))
         self.assertTrue(p.status().startswith("Step 2 of 9: outsz2560_v1"))
         p.feed("Step 2 of 9: done")
@@ -105,7 +107,7 @@ class StepProgressTests(unittest.TestCase):
         self.assertEqual((p.state, p.done), ("done", 9))
 
     def test_stopped(self):
-        p = self.run_lines(["Step 1 of 9: a", "Step 1 of 9: done", "Step 2 of 9: b", "STOPPED at step 2: not done."])
+        p = self.run_lines([self.RULE, "Step 1 of 9: a", "Step 1 of 9: done", self.RULE, "Step 2 of 9: b", "STOPPED at step 2: not done."])
         p.finish(1)
         self.assertEqual((p.state, p.done), ("stopped", 1))
         self.assertEqual(p.status(), "Stopped at step 2 of 9 (1 done).")
@@ -115,6 +117,24 @@ class StepProgressTests(unittest.TestCase):
         self.assertIn("Starting", p.status())
         p.finish(1)
         self.assertEqual(p.status(), "Stopped before the first step.")
+
+    def test_simulated_passes_before_the_real_session_are_ignored(self):
+        sim = []
+        for _ in range(3):                                                # the self-test's simulated runs print the same lines
+            for n in range(1, 10):
+                sim += [self.RULE, "Step %d of 9: x" % n, "Step %d of 9: done" % n]
+        p = self.run_lines(["not done. Before it, the whole plan runs on the simulated camera, and each library passes its own refusals"]
+                           + sim)
+        self.assertEqual((p.total, p.done), (0, 0))
+        self.assertIn("simulated camera", p.status())
+        p.feed("Found a camera in service mode")
+        for line in [self.RULE, "Step 1 of 9: ogsq_v3, the full-height picture"]:
+            p.feed(line)
+        self.assertEqual((p.total, p.done, p.current), (9, 0, 1))
+
+    def test_replug(self):
+        p = self.run_lines([self.RULE, "Step 1 of 2: level 16, ddxbase: cave", self.RULE, "", "Step 1: done."])
+        self.assertEqual((p.total, p.done), (2, 1))
 
     def test_offline(self):
         p = self.run_lines(["The 6 pinned libraries are present and have the pinned hashes.", "--- step 1: level 13, x: --dry-run",

@@ -112,6 +112,8 @@ class StepProgress:
     offline: "The N pinned libraries ..." then "--- step n: ..." per step. The end: DONE / every check passed, or STOPPED."""
 
     STEP_OF = re.compile(r"^Step (\d+) of (\d+): (.*)")
+    SIMULATING = "the whole plan runs on the simulated camera"            # one session: the plan runs ~10 times simulated first,
+    LIVE = "Found a camera in service mode"                               # printing the same step lines; real steps follow this
     STEP_END = re.compile(r"^Step (\d+): ")
     OFFLINE_TOTAL = re.compile(r"^The (\d+) pinned libraries")
     OFFLINE_STEP = re.compile(r"^--- step (\d+): (.*)")
@@ -120,26 +122,36 @@ class StepProgress:
         self.reset()
 
     def reset(self, state="idle"):
-        self.state, self.total, self.done, self.current, self.what, self.started = state, 0, 0, 0, "", set()
+        self.state, self.total, self.done, self.current, self.what = state, 0, 0, 0, ""
+        self.simulating, self.after_rule = False, False
 
     def start(self):
         self.reset("running")
 
     def _begin(self, n, what):
-        self.started.add(n)
         self.current, self.what = n, what
         self.done = max(self.done, n - 1)
 
     def feed(self, line):
         line = line.strip()
+        rule, self.after_rule = self.after_rule, len(line) >= 20 and set(line) == {"="}
+        if self.SIMULATING in line:
+            self.simulating = True
+            return
+        if line.startswith(self.LIVE):
+            self.simulating = False
+            self.total = self.done = self.current = 0
+            return
         m = self.STEP_OF.match(line)
         if m:
+            if self.simulating:
+                return
             n, self.total = int(m.group(1)), max(self.total, int(m.group(2)))
-            if n in self.started:                                         # the same step reported again: it ended
+            if rule:                                                      # under a ==== rule: the step starts
+                self._begin(n, m.group(3))
+            else:                                                         # its result line: it ended
                 self.done = max(self.done, n)
                 self.what = m.group(3)
-            else:
-                self._begin(n, m.group(3))
             return
         m = self.STEP_END.match(line)
         if m:
@@ -168,8 +180,10 @@ class StepProgress:
         """The line shown next to the bar."""
         if self.state == "idle":
             return "Ready."
+        if self.state == "running" and self.simulating:
+            return "Checking the plan on the simulated camera…"
         if self.state == "running" and not self.total:
-            return "Starting (waiting for the checks or the camera)…"
+            return "Starting (checks, then waiting for the camera)…"
         if self.state == "running":
             return "Step %d of %d: %s" % (max(self.current, 1), self.total, self.what)
         if self.state == "done":
@@ -300,7 +314,6 @@ COLOURS = {                                                               # macO
     "dim": ("systemSecondaryLabelColor", "#555"),
     "accent": ("systemLinkColor", "#1E5FA8"),
     "error": ("systemSystemRedColor", "#B00020"),
-    "warn": ("systemSystemOrangeColor", "#B85C00"),
     "line": ("systemSeparatorColor", "#B8B8B8"),
 }
 EXPERIMENTAL = re.compile(r"not yet run|has not run|not run on|untested|offline-emulated", re.I)
@@ -419,9 +432,26 @@ class Tooltip:
             self.tip = None
 
 
+# Colours of our own, as (light mode, dark mode): a true orange for EXPERIMENTAL (the system orange reads as yellow), and a slate grey
+# for headings. Picked once when the window opens; on macOS by the appearance at that moment.
+THEMED = {"warn": ("#D9480F", "#FF8A3D"), "heading": ("#5A6B80", "#9AAABD")}
+
+
+def dark_mode(root):
+    """macOS in dark mode (Tk 8.6.10 and later can tell); False elsewhere or when it can't be told."""
+    if sys.platform != "darwin":
+        return False
+    try:
+        return bool(int(root.tk.call("::tk::unsupported::MacWindowStyle", "isdark", root._w)))
+    except (tk.TclError, ValueError):
+        return False
+
+
 def colours(root):
-    """The window's text colours: the system's own on macOS (Tk 8.6.10 and later), fixed ones elsewhere or on an older Tk."""
-    out = {}
+    """The window's text colours: the system's own on macOS (Tk 8.6.10 and later), fixed ones elsewhere or on an older Tk; THEMED
+    ones by light or dark mode."""
+    dark = dark_mode(root)
+    out = {key: pair[1 if dark else 0] for key, pair in THEMED.items()}
     for key, (system_name, fixed) in COLOURS.items():
         out[key] = fixed
         if sys.platform == "darwin":
@@ -623,9 +653,13 @@ class App:
         ttk.Frame(inner, height=12).pack()
 
         # The command line on top, the console in a thin frame, the buttons along the bottom with Apply on its own at the right.
-        self.heading(right, "Console")                                    # level with "Recording settings" on the left
-        self.cmdline = ttk.Label(right, text="", foreground=self.c["accent"], wraplength=640)
-        self.cmdline.pack(side="top", anchor="w")
+        # "Console" level with "Recording settings" on the left, the command it would run to its right
+        header = ttk.Frame(right)
+        header.pack(side="top", fill="x", pady=(10, 2))
+        ttk.Label(header, text="Console", font=("TkDefaultFont", 12, "bold"), foreground=self.c["heading"]).pack(side="left", anchor="s")
+        self.cmdline = ttk.Label(header, text="", foreground=self.c["accent"], wraplength=640)
+        self.cmdline.pack(side="left", anchor="s", padx=(12, 0), pady=(0, 1))
+        header.bind("<Configure>", lambda e: self.cmdline.configure(wraplength=max(200, e.width - 110)))
         # One bar along the bottom of the window: the copyright and About on the left, the run buttons on the right, Apply last.
         buttons = ttk.Frame(self.root, padding=(10, 6, 10, 8))
         buttons.pack(side="bottom", fill="x", before=top)
@@ -723,8 +757,8 @@ class App:
         upper.columnconfigure(0, weight=4)
         upper.columnconfigure(1, weight=1)
         rows = max(len(groups["open"]), len(groups["single"]) + 1, 4)
-        ttk.Label(upper, text="Open gate", font=("TkDefaultFont", 12, "bold"), foreground=self.c["accent"]).grid(row=0, column=0, sticky="w")
-        ttk.Label(upper, text="Single mods", font=("TkDefaultFont", 12, "bold"), foreground=self.c["accent"]
+        ttk.Label(upper, text="Open gate", font=("TkDefaultFont", 12, "bold"), foreground=self.c["heading"]).grid(row=0, column=0, sticky="w")
+        ttk.Label(upper, text="Single mods", font=("TkDefaultFont", 12, "bold"), foreground=self.c["heading"]
                   ).grid(row=0, column=1, sticky="w", padx=(12, 0))
 
         facts = {i: state_facts(o["actions"][i]) for i in groups["open"]}
@@ -848,7 +882,7 @@ class App:
         messagebox.showinfo("About", "\n\n".join(about_lines(self.o)), parent=self.root)
 
     def heading(self, parent, text):
-        ttk.Label(parent, text=text, font=("TkDefaultFont", 12, "bold"), foreground=self.c["accent"]).pack(anchor="w", pady=(10, 2))
+        ttk.Label(parent, text=text, font=("TkDefaultFont", 12, "bold"), foreground=self.c["heading"]).pack(anchor="w", pady=(10, 2))
 
     def picks(self):
         return (self.action.get(), {k: v.get() for k, v in self.choice_vars.items()}, {k: v.get() for k, v in self.box_vars.items()},
@@ -940,15 +974,9 @@ class App:
         colour = {"stopped": self.c["error"], "done": self.c["accent"]}.get(p.state, "")
         if self.status_text.cget("text") != text:
             self.status_text.configure(text=text, foreground=colour)
-        waiting = p.state == "running" and not p.total
-        if waiting and str(self.progress_bar.cget("mode")) != "indeterminate":
-            self.progress_bar.configure(mode="indeterminate")
-            self.progress_bar.start(15)
-        elif not waiting:
-            if str(self.progress_bar.cget("mode")) != "determinate":
-                self.progress_bar.stop()
-                self.progress_bar.configure(mode="determinate")
-            self.progress_bar.configure(maximum=max(p.total, 1), value=p.done)
+        maximum, value = max(p.total, 1), p.done                          # still until the first real step: no animation
+        if (float(self.progress_bar.cget("maximum")), float(self.progress_bar.cget("value"))) != (maximum, value):
+            self.progress_bar.configure(maximum=maximum, value=value)
 
     def say(self, line):
         self.write_log([line])
