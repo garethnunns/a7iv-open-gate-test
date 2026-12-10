@@ -662,7 +662,12 @@ class App:
         for event in ("<Configure>", "<ButtonRelease-1>"):                # resized, or a column edge dragged
             table.bind(event, lambda _e: self.root.after_idle(self.fit_notes), add="+")
 
-        mods = ttk.Treeview(upper, columns=["experimental"], show="tree headings", selectmode="browse", height=rows)
+        modsframe = ttk.Frame(upper)
+        modsframe.columnconfigure(0, weight=1)
+        modsframe.rowconfigure(0, weight=1)
+        mods = ttk.Treeview(modsframe, columns=["experimental"], show="tree headings", selectmode="browse", height=rows)
+        modsbar = ttk.Scrollbar(modsframe, orient="vertical", command=mods.yview)
+        mods.configure(yscrollcommand=lambda first, last: self.scrollbar_if_needed(modsbar, first, last))
         mods.heading("#0", text="Mod", anchor="w")
         mods.column("#0", width=300, minwidth=160, stretch=True)
         mods.heading("experimental", text="Experimental")
@@ -676,7 +681,10 @@ class App:
             for i in groups["putback"]:
                 a = o["actions"][i]
                 mods.insert("putbacks", "end", iid=str(i), text=a["name"], values=["Yes" if is_experimental(a) else "No"])
-        mods.grid(row=1, column=1, sticky="nsew", padx=(12, 0))
+        mods.grid(row=0, column=0, sticky="nsew")
+        modsbar.grid(row=0, column=1, sticky="ns")
+        modsbar.grid_remove()                                             # shown only while the list is longer than its box
+        modsframe.grid(row=1, column=1, sticky="nsew", padx=(12, 0))
 
         self.trees = (table, mods)
         for tree in self.trees:
@@ -692,6 +700,15 @@ class App:
         if bg:
             self.action_text.configure(background=bg)
         self.action_text.grid(row=2, column=0, columnspan=2, sticky="ew", pady=(6, 4))
+
+    @staticmethod
+    def scrollbar_if_needed(bar, first, last):
+        """A list's scrollbar: shown while not all of the list fits, hidden when it does."""
+        if float(first) <= 0.0 and float(last) >= 1.0:
+            bar.grid_remove()
+        else:
+            bar.grid()
+        bar.set(first, last)
 
     def fit_notes(self):
         """Each note cut to the Notes column's width with an ellipsis; the full text is in the description under the table."""
