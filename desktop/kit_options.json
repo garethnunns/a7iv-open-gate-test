@@ -358,7 +358,8 @@
   }
  ],
  "before": [
-  "Cold boot the camera (battery out for 10 seconds), then turn it on with the dial on stills.",
+  "Apply before recording anything since the camera was turned on (step 1 refuses once movie mode has been used); the dial on stills makes sure of it.",
+  "A cold boot (battery out for 10 seconds) is only needed after a stopped run, a kit update, or when step 1 refuses; re-applying the same kit on top of itself is safe.",
   "Set the camera's File Format and frame rate for the state: XAVC HS 4K or XAVC S 4K (PAL: XAVC S 4K 25p; XAVC S-I 4K for --si / --si-hevc).",
   "USB Connection Mode: Mass Storage. Set Proxy Recording to Off.",
   "Never power the camera off during the apply; afterwards unplug the cable and turn the dial to movie."
