@@ -160,11 +160,11 @@
    "text": "READ-ONLY check (level 36) for xml3x2_v1: inspects all 7 guards and 8 sites in libmpr.so. Zero writes."
   },
   {
-   "name": "3:2 XML sidecar + AVC level fix only (untested on A7 IV)",
+   "name": "3:2 XML sidecar + AVC level fix only",
    "args": [
     "--xml3x2-only"
    ],
-   "text": "Standalone RAM-only libmpr.so fix (xml3x2_v1, level 37): updates M01.XML VideoLayout to live open-gate dimensions (4K/5.7K/6.9K/beyond-5.7K) without bogus 16:9 and fixes Long-GOP AVC avcC level; stock 1080p/720p/16:9 untouched. OFFLINE-EMULATED ONLY — NOT YET RUN ON AN A7 IV (mechanism hardware-proven on ZV-E1 2.02)."
+   "text": "Standalone RAM-only libmpr.so fix (xml3x2_v1, level 37): updates M01.XML VideoLayout to the live open-gate size without the wrong 16:9 and fixes the Long-GOP AVC level; stock 1080p/720p/16:9 untouched. Ran on an A7 IV (2026-12-10, 4K open gate at 24p): M01.XML said 3840 x 2560 with no 16:9, an XAVC S clip got avcC level 5.1, a stock 16:9 clip was unchanged. 5.7K, 6.9K and the PAL sizes are emulated only (same mechanism ran on a ZV-E1 2.02)."
   },
   {
    "name": "Put back 3:2 XML sidecar + AVC level fix",
@@ -318,12 +318,12 @@
    "text": "The old way: each step in its own USB connection, with an unplug and replug of the cable in between. Off: every step in ONE connection (faster, no replugging)."
   },
   {
-   "name": "Scoped 3:2 XML sidecar + AVC level fix (untested on A7 IV)",
+   "name": "Scoped 3:2 XML sidecar + AVC level fix",
    "args": [
     "--xml3x2"
    ],
-   "default": false,
-   "text": "One RAM-only step in libmpr.so (xml3x2_v1, level 37): updates M01.XML VideoLayout to live open-gate dimensions (4K/5.7K/6.9K/beyond-5.7K) without bogus 16:9 and fixes Long-GOP AVC level; stock 1080p/720p/16:9 untouched. OFFLINE-EMULATED ONLY — NOT YET RUN ON AN A7 IV (identical mechanism hardware-proven on ZV-E1 2.02)."
+   "default": true,
+   "text": "One RAM-only step in libmpr.so (xml3x2_v1, level 37): updates M01.XML VideoLayout to the live open-gate size without the wrong 16:9 and fixes the Long-GOP AVC level; stock 1080p/720p/16:9 untouched. Ran on an A7 IV (2026-12-10, 4K open gate at 24p): M01.XML said 3840 x 2560 with no 16:9, an XAVC S clip got avcC level 5.1, a stock 16:9 clip was unchanged. 5.7K, 6.9K and the PAL sizes are emulated only (same mechanism ran on a ZV-E1 2.02)."
   }
  ],
  "extra": [
