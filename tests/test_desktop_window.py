@@ -47,6 +47,27 @@ class FirmwareTests(unittest.TestCase):
 
 
 @unittest.skipIf(w is None, "this Python has no tkinter")
+class NoiseReductionNoteTests(unittest.TestCase):
+    def test_note_for_every_saved_switch_off(self):
+        for args in (["--nr-off"], ["--nrv-off"], ["--nr-off-only"], ["--nr-off", "--lim28-off"], ["--nrc-off"]):
+            self.assertIn("STAYS OFF after a cold boot", w.nr_note(args), args)
+
+    def test_putback_asks_for_the_saving_sequence(self):
+        note = w.nr_note(["--nr-putback", "--nr-off", "--lim28-off"])
+        self.assertIn("saving sequence", note)
+        self.assertNotIn("STAYS OFF", note)
+
+    def test_no_note_when_noise_reduction_is_untouched(self):
+        for args in ([], ["--nr-on"], ["--nrs-off"], ["--lim28-off"], ["--big6-only"]):
+            self.assertEqual(w.nr_note(args), "", args)
+
+    def test_every_nr_off_choice_gets_the_note(self):
+        nr = next(c for c in OPTIONS["choices"] if c["name"] == "Noise reduction")
+        for opt in nr["options"]:
+            saved = any(a in opt["args"] for a in ("--nr-off", "--nrv-off"))
+            self.assertEqual(bool(w.nr_note(opt["args"])), saved, opt["name"])
+
+
 class SettingsTests(unittest.TestCase):
     def setUp(self):
         self.dir = tempfile.TemporaryDirectory()

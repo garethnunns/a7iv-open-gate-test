@@ -89,6 +89,23 @@ def args_for(o, action, choices, boxes, extra, firmware="", yes=False):
     return args + (["--firmware", firmware] if firmware else []) + (["-y"] if yes else [])
 
 
+# Noise reduction is the exception to "a cold boot returns the camera to stock": kit 2.4 (ArcaneLantern, 2026-12-10) reports that the
+# camera saves the temporal (and chroma) switch in its settings store. Not checked on a camera from this window.
+NR_SAVED_OFF = ("--nr-off", "--nrv-off", "--nr-off-only", "--nrc-off")
+NR_SAVING_SEQUENCE = "MOVIE live view, change one menu setting, take a still, then battery out for 10 seconds"
+
+
+def nr_note(args):
+    """The Apply popup's noise reduction note for these arguments, or "" when they don't touch the saved switches."""
+    if "--nr-putback" in args:
+        return ("Noise reduction: the camera saved the temporal switch, so after this put-back do the saving sequence (%s) "
+                "so it stores stock again." % NR_SAVING_SEQUENCE)
+    if any(a in args for a in NR_SAVED_OFF):
+        return ("Noise reduction off STAYS OFF after a cold boot: the camera saves the temporal switch (reported in kit 2.4). "
+                "To undo it: Show put-backs > Put back noise reduction, then the saving sequence (%s)." % NR_SAVING_SEQUENCE)
+    return ""
+
+
 def child_command(desk, o, args, frozen=FROZEN, system=SYSTEM):
     """The work process: this kit's Python (its setup script's environment) running run_child.py on the apply script."""
     repo = desk.parent
@@ -387,12 +404,14 @@ class App:
                     self.action_row(inner, i)
         if groups["putback"]:
             self.putback_open = tk.BooleanVar(value=False)
-            self.putback_toggle = ttk.Checkbutton(inner, text="Show put-backs (undo one mod without a cold boot)", variable=self.putback_open,
+            self.putback_toggle = ttk.Checkbutton(inner, text="Show put-backs (undo one mod; noise reduction needs one)", variable=self.putback_open,
                                                   command=self.show_putbacks)
             self.putback_toggle.pack(anchor="w", pady=(8, 0))
             self.putback_frame = ttk.Frame(inner)
-            ttk.Label(self.putback_frame, text="A cold boot (battery out for 10 seconds) removes every mod at once; you only need these to undo "
-                                               "one without restarting.", foreground=self.c["dim"], wraplength=W).pack(anchor="w")
+            ttk.Label(self.putback_frame, text="A cold boot (battery out for 10 seconds) removes the other mods at once. Noise reduction "
+                                               "off is the exception: the camera saves the temporal switch (reported in kit 2.4), so put it "
+                                               "back here, then do the saving sequence (%s)." % NR_SAVING_SEQUENCE,
+                      foreground=self.c["dim"], wraplength=W).pack(anchor="w")
             for i in groups["putback"]:
                 self.action_row(self.putback_frame, i)
         self.action_text = ttk.Label(inner, text="", foreground=self.c["dim"], wraplength=W - 22, justify="left")   # under the picked mod
@@ -748,9 +767,11 @@ class App:
                     "This is the only confirmation: OK starts sending to the camera once the script's own checks pass.")
             risky = self.experimental_picks(action, choices, boxes)
             warn = ("EXPERIMENTAL, not yet run on this camera:\n" + "\n".join("• " + x for x in risky) + "\n\n") if risky else ""
+            nr = nr_note(args)
+            warn += (nr + "\n\n") if nr else ""
             if not messagebox.askokcancel(self.o.get("title", "Apply"), "%s\n\n%s%s %s\n\n%s\n\n%s"
                                           % (a["name"], warn, Path(self.o["apply"]).name, " ".join(args), notes, last),
-                                          icon="warning" if risky else "question", parent=self.root):
+                                          icon="warning" if risky or nr else "question", parent=self.root):
                 return
         cmd = child_command(self.desk, self.o, args)
         password = None
