@@ -423,12 +423,10 @@ class App:
         if o.get("subtitle"):
             ttk.Label(top, text=o["subtitle"], foreground=self.c["dim"]).pack(anchor="w")
         # Top: the open-gate table and the single mods. Below: settings on the left, the console on the right.
-        main = ttk.PanedWindow(top, orient="vertical")
-        main.pack(fill="both", expand=True, pady=(8, 0))
-        upper = ttk.Frame(main)
-        body = ttk.PanedWindow(main, orient="horizontal")
-        main.add(upper, weight=0)
-        main.add(body, weight=1)
+        upper = ttk.Frame(top)                                            # fixed height: as tall as its tables
+        upper.pack(fill="x", pady=(8, 0))
+        body = ttk.PanedWindow(top, orient="horizontal")                  # only the settings/console divider moves
+        body.pack(fill="both", expand=True, pady=(6, 0))
         self.build_tables(upper)
         left = ttk.Frame(body, width=500)
         right = ttk.Frame(body)
