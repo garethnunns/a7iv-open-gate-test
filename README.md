@@ -3,7 +3,7 @@
 
 
 
-  [![Discord Server](https://discord.com/api/guilds/1572476739429597224/widget.png?style=banner2)](https://discord.gg/UTGXc3cae)
+  [![Discord Server](https://discord.com/api/guilds/1572476739429597224/widget.png?style=banner2)](https://discord.gg/YPPTm44rz)
 <br />
 <p>For the Sony A7 IV on firmware 6.02. Writes <b>temporary settings</b> into the camera's memory <b>only</b>; a cold boot (battery out for a few seconds) returns it to stock, except noise reduction off: kit 2.4 reports that the camera saves that switch, so it needs its put-back (see Noise reduction below).</p>
 
@@ -137,6 +137,7 @@ Ported from the FX2 and A7C II kits and from the A7 IV's own private tests. **Ev
 | **XAVC S-I 4K recorded as HEVC, I pictures only** (every frame a sync sample) | `--si-hevc` | 5.7K ran (24p): every frame IDR, about 325 Mb/s, with a rate-control pulse about every tenth frame. 3840x2560 and PAL not yet. Not with `--no-meta` or `--rate100`. |
 | **HEVC at 25p, PAL**: XAVC S 4K 25p 4:2:2 10-bit records HEVC (H.265) instead of AVC, by changing two instructions of the camera application's code in memory | `--hevc25` (set XAVC S 4K, 25p, 140M 4:2:2 10-bit) | Ran on a PAL FX2 (stock picture and 5.7K, 2026-11-28). Not yet run on an A7 IV. Do not use XAVC S 4K 24p at 200M or 280M while applied. On NTSC, XAVC HS 4K already records HEVC. |
 | **4-Axis Anamorphic IBIS Roll Lock (optional)**: disables Roll-axis IBIS while preserving Pitch/Yaw/X/Y (`cpapp-b.bin`, `contrib/a7iv/ibisroll`) | `windows/ibis_roll_lock_apply.cmd` / `ibis_roll_lock_putback.cmd`, `macos/ibis_roll_lock_apply.command` / `ibis_roll_lock_putback.command`, or `--ibis-roll-lock-only` / `--ibis-roll-lock-putback` / `--ibis-roll-lock` | **OFFLINE-EMULATED ONLY — NOT YET RUN ON PHYSICAL HARDWARE.** 100% volatile RAM-only; cold boot restores stock. |
+| **Scoped 3:2 XML sidecar + Long-GOP AVC level fix (`xml3x2_v1`)**: fixes `M01.XML` / embedded NRT `VideoLayout` to live open-gate dimensions (`3840x2560`, `5760x3840`, `6912x2880`, beyond-5.7K) without bogus `aspectRatio="16:9"` (Gyroflow `<Device>` intact) and fixes Long-GOP XAVC S `avcC` level (`0x222750`: `b.eq` -> `b.hs`). Stock 1080p/720p/16:9 untouched. | `windows/xml3x2_apply.cmd`, `macos/xml3x2_apply.command`, `--xml3x2`, or `--xml3x2-check` / `--xml3x2-only` / `--xml3x2-putback` | **Offline-emulated only (`contrib/a7iv/xml3x2/`) — NOT yet run on physical A7 IV hardware.** Identical mechanism hardware-proven on ZV-E1 2.02 (`ArcaneLantern/zve1-open-gate-test#35`). |
 
 `--si`, `--si-hevc` and `--hevc25` are one choice (not together). `--hevc25` and `--size` combine; `--si` and `--si-hevc` go with the 4K and 5.7K states. **30p is not set up** (in these states 4K at 30p and above is not covered).
 
