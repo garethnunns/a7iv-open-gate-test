@@ -102,6 +102,7 @@ macos/open_gate_4k.command and macos/open_gate_5.7k.command: the same two, on a 
 
 <h3>Desktop window (Windows and macOS)</h3>
 <p>A window with the same two applies and their options as buttons and boxes: "windows/open_gate_window.cmd" or "macos/open_gate_window.command", after the setup script. It runs the same scripts as the launchers, and shows the command line it runs. The firmware version and YES questions come up as dialogs. On a Mac it asks for your password for the apply, as the .command launchers do, but only once while the window is open (or never, with the "Remember my password in the login Keychain" box). The firmware version can be typed in the window, a box passes <em>-y</em> so you don't have to type YES (the popup confirms instead), and the window remembers all your picks for next time. On the command line, <em>-y</em> (or <em>--yes</em>) skips typing YES in the same way. See desktop/README.md, which also explains how to build a packaged app.</p>
+<p><img src="docs/images/desktop-window.png" alt="The desktop window on macOS after a dry run" width="900"></p>
 
 
 <h3>Can I support the project?</h3>

@@ -3,6 +3,8 @@
 A window for this kit: pick what to apply, tick the options, press **Apply to camera**. It runs the kit's own apply script, unchanged,
 with the same arguments as the launcher you picked plus the boxes you ticked. The window shows the command line it will run.
 
+![The desktop window on macOS after a dry run](../docs/images/desktop-window.png)
+
 ## Start it
 
 1. Run the setup script of your system once, as for the launchers (`windows\setup.cmd`, `macos/setup.command`, `linux/setup.sh`).
@@ -27,11 +29,21 @@ The window needs tkinter in that Python:
 - **Stop waiting** is Ctrl+C for the script. Use it while it waits for the camera, when nothing has been sent yet. During a step, let
   it finish.
 - **Sessions folder** opens the folder where the apply saves its sessions.
-- **The left pane**: open-gate states and single mods are grouped, with the picked one's description under it. The put-backs are folded away under "Show put-backs", because a
-  cold boot removes the other mods anyway. Noise reduction off is the exception: the camera saves it (reported in kit 2.4), so it needs
-  "Put back noise reduction" and then the saving sequence; the Apply popup says so whenever a run switches noise reduction off. The recording settings are drop-downs. An add-on's description shows when you hover over it or
-  tick it. **EXPERIMENTAL** marks every mod whose own description says it has not run on this camera yet, and the Apply popup lists
-  the experimental ones you picked.
+- **The layout**:
+  - **Top left, the open-gate table.** One row per state: resolution, aspect ratio, focus frames, whether it is experimental, and
+    notes. These are read from each state's own description (a dash means the description doesn't say); a column where every
+    state says the same is left out. Long notes end in "…"; the full text is under the table when you pick the row.
+  - **Top right, the single mods.** The put-backs are folded under "Put-backs", because a cold boot removes the other mods anyway.
+    Noise reduction off is the exception: the camera saves it (reported in kit 2.4), so it needs "Put back noise reduction" and then
+    the saving sequence; the Apply popup says so whenever a run switches noise reduction off.
+  - **Under both, the picked mod's description.**
+  - **Bottom left, the settings**: the recording settings as drop-downs, the add-ons (a description shows when you hover over one or
+    tick it), extra options, the firmware version and the password and YES boxes.
+  - **Bottom right, the console**, with the command line it will run beside its title.
+  - **Above the buttons, the progress**: "Step 3 of 9: …" and a bar, read from the script's own step lines. Before a live run's
+    first step it says it is checking the plan on the simulated camera.
+  - **EXPERIMENTAL** (in orange) marks every mod whose own description says it has not run on this camera yet, and the Apply popup
+    lists the experimental ones you picked.
 - Hover over a button for what it does.
 - **Firmware version** (under Camera and confirmation): type the version the camera shows (Menu > Setup > Version) and the window passes it as
   `--firmware`, so the script does not ask. Leave it empty to be asked at each run. Either way the script refuses any version other
