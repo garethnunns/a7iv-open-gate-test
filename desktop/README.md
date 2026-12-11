@@ -30,7 +30,7 @@ The window needs tkinter in that Python:
   it finish.
 - **Sessions folder** opens the folder where the apply saves its sessions.
 - **The layout**:
-  - **Top left, the open-gate table.** One row per state: resolution, aspect ratio, focus frames, whether it is experimental, and
+  - **Top left, the open-gate table.** One row per state: resolution, aspect ratio, whether it is PAL only, focus frames, whether it is experimental, and
     notes. These are read from each state's own description (a dash means the description doesn't say); a column where every
     state says the same is left out. Long notes end in "…"; the full text is under the table when you pick the row.
   - **Top right, the single mods.** The put-backs are folded under "Put-backs", because a cold boot removes the other mods anyway.

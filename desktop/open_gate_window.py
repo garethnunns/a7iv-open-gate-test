@@ -336,7 +336,7 @@ def aspect_ratio(w, h):
 def table_columns(facts):
     """The open-gate table's columns. One where every row says the same (today: no state needs a remux) tells nothing and is left
     out; the C3 de-squeeze cycle is left to each state's description."""
-    cols = [("res", "Resolution", 110), ("aspect", "Aspect", 70), ("remux", "Remux", 60), ("focus", "Focus frames", 95),
+    cols = [("res", "Resolution", 110), ("aspect", "Aspect", 70), ("pal", "PAL only", 70), ("remux", "Remux", 60), ("focus", "Focus frames", 95),
             ("experimental", "Experimental", 95), ("notes", "Notes", 300)]
     return [c for c in cols if c[0] in ("res", "aspect", "notes") or len({f[c[0]] for f in facts}) > 1]
 
@@ -375,14 +375,15 @@ def state_facts(a):
     rate = re.search(r"(\d+) Mbps", text)
     if rate:
         notes.append(rate.group(0))
-    for phrase, note in (("pal", "PAL only"), ("no b pictures", "no B pictures"), ("no in-camera playback", "no in-camera playback"),
+    pal = bool(re.search(r"\bPAL\b", name)) or "pal only" in low           # its own column, not a note
+    for phrase, note in (("no b pictures", "no B pictures"), ("no in-camera playback", "no in-camera playback"),
                          ("anamorphic", "for 1.6x anamorphic" if "1.6x" in low else "anamorphic")):
-        if phrase in low or (phrase == "pal" and "pal" in name.lower()):
+        if phrase in low:
             notes.append(note)
     rec = re.search(r"Record ([^.]+)", text)
     if rec:
         notes.append("record " + rec.group(1))
-    return {"label": label, "res": res, "aspect": aspect, "remux": remux,
+    return {"label": label, "res": res, "aspect": aspect, "pal": "Yes" if pal else "—", "remux": remux,
             "focus": "Yes" if "focus frames" in low else "—",
             "c3": "Yes" if "c3" in low else "—",
             "experimental": "Yes" if is_experimental(a) else "No",

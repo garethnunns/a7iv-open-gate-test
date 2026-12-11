@@ -61,7 +61,9 @@ class StateTableTests(unittest.TestCase):
         self.assertEqual(self.facts("6.9K open gate (6912 x 2880, 2.4:1, squeezed vertically)")["experimental"], "Yes")
         pal = self.facts("Beyond 5.7K, PAL only: 6528 x 4288")
         self.assertEqual((pal["label"], pal["experimental"]), ("Beyond 5.7K", "Yes"))
-        self.assertIn("PAL only", pal["notes"])
+        self.assertEqual(pal["pal"], "Yes")
+        self.assertNotIn("PAL", pal["notes"])                                    # said once, in its column
+        self.assertEqual(self.facts("4K open gate (3840 x 2560)")["pal"], "—")
 
     def test_aspect_ratios(self):
         self.assertEqual(w.aspect_ratio(3840, 2560), "3:2")
